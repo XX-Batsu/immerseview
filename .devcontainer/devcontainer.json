@@ -1,0 +1,34 @@
+{
+  "name": "Immerseview Pro DevContainer",
+  "build": {
+    "dockerfile": "Dockerfile",
+    "context": ".."
+  },
+
+  // 開啟專案時工作目錄
+  "workspaceFolder": "/workspaces/${localWorkspaceFolderBasename}",
+
+  // 讓終端機 & 程式都在 container 內用這個使用者跑
+  "remoteUser": "node",
+
+  // 開發時常用的 port：Vite 預設是 5173
+  "forwardPorts": [5173],
+
+  // 建 container 後自動裝依賴
+  "postCreateCommand": "bash .devcontainer/post-create.sh",
+
+  "customizations": {
+    "vscode": {
+      "settings": {
+        // 讓 TypeScript / Node 跟專案設定一致
+        "typescript.tsdk": "node_modules/typescript/lib",
+        "editor.formatOnSave": true
+      },
+      "extensions": [
+        "dbaeumer.vscode-eslint",
+        "esbenp.prettier-vscode",
+        "ms-vscode.vscode-typescript-next"
+      ]
+    }
+  }
+}

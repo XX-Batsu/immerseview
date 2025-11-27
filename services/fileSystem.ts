@@ -1,0 +1,112 @@
+
+import { FileNode, TagMap, SUPPORTED_EXTENSIONS } from '../types';
+
+const TAG_FILE_NAME = '.immerse_tags.json';
+
+// Truncate helper
+export const truncateName = (name: string, maxLength: number = 64): string => {
+  if (name.length <= maxLength) return name;
+  const extIndex = name.lastIndexOf('.');
+  if (extIndex !== -1 && name.length - extIndex < 10) {
+     // Keep extension if possible
+     const ext = name.substring(extIndex);
+     return name.substring(0, maxLength - 3 - ext.length) + '...' + ext;
+  }
+  return name.substring(0, maxLength - 3) + '...';
+};
+
+// Check if file is hidden (starts with .)
+const isHidden = (name: string) => name.startsWith('.');
+
+// Check if image
+const isImage = (name: string) => {
+  const ext = name.split('.').pop()?.toLowerCase();
+  return ext ? SUPPORTED_EXTENSIONS.has(ext) : false;
+};
+
+// Recursive directory scan
+export async function scanDirectory(
+  dirHandle: FileSystemDirectoryHandle,
+  parentId: string = ''
+): Promise<FileNode> {
+  const children: FileNode[] = [];
+  const dirId = parentId ? `${parentId}/${dirHandle.name}` : dirHandle.name;
+
+  for await (const entry of dirHandle.values()) {
+    if (isHidden(entry.name)) continue;
+
+    if (entry.kind === 'file') {
+      if (isImage(entry.name)) {
+        children.push({
+          id: `${dirId}/${entry.name}`,
+          name: entry.name,
+          kind: 'file',
+          handle: entry,
+          isImage: true,
+          parentId: dirId
+        });
+      }
+    } else if (entry.kind === 'directory') {
+      const subDir = await scanDirectory(entry as FileSystemDirectoryHandle, dirId);
+      // Only add directories that are not empty (or contain valid files/subfolders)
+      // Actually, we want to show the structure even if empty, but for playlist logic we filter later.
+      children.push(subDir);
+    }
+  }
+
+  // Sort: Directories first, then files alphabetically
+  children.sort((a, b) => {
+    if (a.kind === b.kind) return a.name.localeCompare(b.name);
+    return a.kind === 'directory' ? -1 : 1;
+  });
+
+  return {
+    id: dirId,
+    name: dirHandle.name,
+    kind: 'directory',
+    handle: dirHandle,
+    children,
+    parentId: parentId
+  };
+}
+
+// Tagging System
+export async function loadFolderTags(dirHandle: FileSystemDirectoryHandle): Promise<TagMap> {
+  try {
+    const fileHandle = await dirHandle.getFileHandle(TAG_FILE_NAME);
+    const file = await fileHandle.getFile();
+    const text = await file.text();
+    return JSON.parse(text);
+  } catch (e) {
+    // File doesn't exist or error reading
+    return {};
+  }
+}
+
+export async function saveFolderTags(dirHandle: FileSystemDirectoryHandle, tags: TagMap): Promise<void> {
+  try {
+    const fileHandle = await dirHandle.getFileHandle(TAG_FILE_NAME, { create: true });
+    const writable = await fileHandle.createWritable();
+    await writable.write(JSON.stringify(tags, null, 2));
+    await writable.close();
+  } catch (e) {
+    console.error('Failed to save tags:', e);
+  }
+}
+
+// Helper to get image file blob
+export async function getImageFile(node: FileNode): Promise<File | null> {
+  if (node.kind !== 'file' || !node.handle) return null;
+  try {
+    const fileHandle = node.handle as FileSystemFileHandle;
+    return await fileHandle.getFile();
+  } catch (e) {
+    console.error("Error reading file", e);
+    return null;
+  }
+}
+
+// Helper to find directory handle by traversing tree is hard, 
+// so we assume we pass the directory handle when editing tags.
+// Since we have the parentId in the FileNode, we can't easily jump to the handle without a lookup map.
+// We will create a lookup map in the App state.

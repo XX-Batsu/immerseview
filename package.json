@@ -1,0 +1,32 @@
+{
+  "name": "immerseview",
+  "version": "0.0.0",
+  "description": "Image browsing and slideshow desktop app with hierarchical folder scan, tagging, and polyglot keyword extraction.",
+  "license": "MIT",
+  "author": "XX-Batsu <134080143+XX-Batsu@users.noreply.github.com>",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/XX-Batsu/immerseview.git"
+  },
+  "bugs": {
+    "url": "https://github.com/XX-Batsu/immerseview/issues"
+  },
+  "homepage": "https://github.com/XX-Batsu/immerseview#readme",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "lucide-react": "^0.555.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.14.0",
+    "@vitejs/plugin-react": "^5.0.0",
+    "typescript": "~5.8.2",
+    "vite": "^6.2.0"
+  }
+}

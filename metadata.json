@@ -1,0 +1,5 @@
+{
+  "name": "ImmerseView",
+  "description": "A high-performance, full-screen image viewer and slideshow application for Windows 11 web environments. Features hierarchical directory scanning, smart tagging system, and customizable slideshow controls with random folder playback.",
+  "requestFramePermissions": []
+}
