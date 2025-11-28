@@ -1,110 +1,32 @@
-import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
-import { FileNode, AppConfig, SlideShowState, TagMap, SUPPORTED_EXTENSIONS } from './types';
-import { scanDirectory, truncateName, getImageFile, loadFolderTags, saveFolderTags } from './services/fileSystem';
-import { 
-  Folder, File as FileIcon, Play, Pause, Maximize2, Minimize2, 
-  Settings, ChevronRight, ChevronDown, CheckSquare, Square, 
-  FolderOpen, Tag as TagIcon, Shuffle, Repeat, X, ArrowLeft, ArrowRight
-} from 'lucide-react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { FileNode, AppConfig, SlideShowState, TagMap, AppStateSnapshot } from './types';
+import { scanDirectory, loadFolderTags, saveFolderTags } from './services/fileSystem';
+import { getFirstImage, getFirstImageFromSelectedIds, mapPathNodeToFileNode } from './utils/fileHelpers';
+import { generatePlaylist, PlaylistResult } from './utils/playlistGenerator';
+import { SlideshowView } from './components/SlideshowView';
+import { BrowsingView } from './components/BrowsingView';
+import { useFullscreen } from './hooks/useFullscreen';
+import { useFileNavigation } from './hooks/useFileNavigation';
 
-// --- Components ---
-
-// 1. Recursive Tree Node
-const TreeNode = ({ 
-  node, 
-  level = 0, 
-  config, 
-  onToggleExpand, 
-  onToggleSelect,
-  onSelectNode,
-  searchTags
-}: { 
-  node: FileNode; 
-  level?: number; 
-  config: AppConfig;
-  onToggleExpand: (id: string) => void;
-  onToggleSelect: (id: string, selected: boolean) => void;
-  onSelectNode: (node: FileNode) => void;
-  searchTags: Record<string, string[]>; // Map of file ID to tags for filtering
-}) => {
-  const isExpanded = config.expandedFolderIds.has(node.id);
-  const isSelected = config.selectedFolderIds.has(node.id);
-  
-  // Tag filter check
-  const hasMatchingChildren = (n: FileNode): boolean => {
-    // If no search, show all
-    // If search, only show nodes that match or have children that match
-    return true; // Simplified for now, filtering implemented at root usually or visual dimming
-  };
-
-  const handleSelect = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    onToggleSelect(node.id, !isSelected);
-  };
-
-  if (node.kind === 'file') {
-    return (
-      <div 
-        className="flex items-center py-1 hover:bg-gray-800 cursor-pointer text-sm text-gray-300 transition-colors"
-        style={{ paddingLeft: `${level * 16 + 12}px` }}
-        onClick={() => onSelectNode(node)}
-      >
-        <FileIcon size={14} className="mr-2 text-blue-400 shrink-0" />
-        <span title={node.name}>{truncateName(node.name)}</span>
-      </div>
-    );
-  }
-
-  return (
-    <div>
-      <div 
-        className="flex items-center py-1 hover:bg-gray-800 cursor-pointer text-sm font-medium text-gray-200 select-none transition-colors"
-        style={{ paddingLeft: `${level * 16}px` }}
-        onClick={() => onToggleExpand(node.id)}
-      >
-        <button 
-          onClick={handleSelect}
-          className="p-1 hover:text-white text-gray-400 mr-1"
-        >
-          {isSelected ? <CheckSquare size={14} className="text-green-500" /> : <Square size={14} />}
-        </button>
-        <div className="mr-1 text-gray-500">
-          {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-        </div>
-        <Folder size={16} className="mr-2 text-yellow-500 shrink-0" />
-        <span title={node.name}>{truncateName(node.name)}</span>
-      </div>
-      {isExpanded && node.children && (
-        <div>
-          {node.children.map(child => (
-            <TreeNode 
-              key={child.id} 
-              node={child} 
-              level={level + 1} 
-              config={config} 
-              onToggleExpand={onToggleExpand} 
-              onToggleSelect={onToggleSelect}
-              onSelectNode={onSelectNode}
-              searchTags={searchTags}
-            />
-          ))}
-        </div>
-      )}
-    </div>
-  );
-};
-
-// --- Main App Component ---
-
+/**
+ * Root application component.
+ * Manages the whole app's state and logic, including file browsing, slideshow mode, and tag management.
+ */
 export default function App() {
-  // State
+  // ========== State management ==========
+  
+  /** Root-node array (imported folders). */
   const [rootNodes, setRootNodes] = useState<FileNode[]>([]);
+  /** App config (playback settings, selection state, etc.). */
   const [config, setConfig] = useState<AppConfig>({
     autoPageSeconds: 5,
     playMode: 'sequential',
     selectedFolderIds: new Set(),
     expandedFolderIds: new Set(),
+    autoDeselectReadFolders: false,
   });
+  
+  /** Playback state. */
   const [slideshow, setSlideshow] = useState<SlideShowState>({
     isActive: false,
     isPaused: true,
@@ -112,20 +34,176 @@ export default function App() {
     zoom: 1,
     playlist: []
   });
+  
+  /** Currently previewed node. */
   const [previewNode, setPreviewNode] = useState<FileNode | null>(null);
+  /** Current preview image URL. */
   const [previewSrc, setPreviewSrc] = useState<string | null>(null);
   
-  // Maps for efficient lookup
-  const nodeMap = useRef<Map<string, FileNode>>(new Map());
-  const parentMap = useRef<Map<string, FileNode>>(new Map()); // id -> parent node
+  // ========== Hooks ==========
   
-  // Tagging
+  /** Fullscreen management hook. */
+  const { isFullscreen, setNativeFullscreen, toggleFullscreen, isInitializingFullscreen } = useFullscreen();
+  
+  // ========== Refs and cache ==========
+  
+  /** Node map (for quick lookup). */
+  const nodeMap = useRef<Map<string, FileNode>>(new Map());
+  /** Parent-node map (id -> parent node). */
+  const parentMap = useRef<Map<string, FileNode>>(new Map());
+  /** Saved state (used for restoration). */
+  const [savedState, setSavedState] = useState<AppStateSnapshot | null>(null);
+  /** Whether saved state has been applied. */
+  const appliedSavedStateRef = useRef(false);
+  
+  // ========== Tag management ==========
+  
+  /** Tags on the current file. */
   const [currentTags, setCurrentTags] = useState<string[]>([]);
-  const [knownTags, setKnownTags] = useState<string[]>([]); // Global autocomplete
-  const [folderTagsCache, setFolderTagsCache] = useState<Record<string, TagMap>>({}); // parentId -> TagMap
+  /** Globally known tags (for autocomplete). */
+  const [knownTags, setKnownTags] = useState<string[]>([]);
+  /** Folder-tag cache (parentId -> TagMap). */
+  const [folderTagsCache, setFolderTagsCache] = useState<Record<string, TagMap>>({});
+  /** Tag-filter input. */
   const [tagFilter, setTagFilter] = useState('');
+  /** Content of the tag input. */
   const [tagInput, setTagInput] = useState('');
-  const [showTagEditor, setShowTagEditor] = useState(false);
+  
+  // ========== Playback state ==========
+  
+  /** Currently playing folder index. */
+  const [currentFolderIndex, setCurrentFolderIndex] = useState<number>(-1);
+  /** Start index of the current folder. */
+  const [folderStartIndex, setFolderStartIndex] = useState<number>(0);
+  /** Folder-boundary index array. */
+  const folderBoundariesRef = useRef<number[]>([]);
+  /** Preview-area ref. */
+  const previewAreaRef = useRef<HTMLDivElement>(null);
+  /** Wheel accumulator (used to control wheel sensitivity). */
+  const scrollAccumulator = useRef<number>(0);
+  
+  // ========== UI state ==========
+  
+  /** Sidebar width (pixels). */
+  const [sidebarWidth, setSidebarWidth] = useState<number>(320);
+  /** Whether the splitter bar is being dragged. */
+  const [isDragging, setIsDragging] = useState(false);
+  /** Ref to the sidebar. */
+  const sidebarRef = useRef<HTMLDivElement>(null);
+  /** Ref to the tree container. */
+  const treeContainerRef = useRef<HTMLDivElement>(null);
+  /** Currently highlighted node ID (used for scroll positioning at the end of playback). */
+  const [highlightedNodeId, setHighlightedNodeId] = useState<string | null>(null);
+  /** Currently clicked node ID (used for click-highlight; separate from checkbox selection). */
+  const [clickedNodeId, setClickedNodeId] = useState<string | null>(null);
+  /** Node-element map (used for scrolling to a specific node). */
+  const nodeElementMap = useRef<Map<string, HTMLDivElement>>(new Map());
+
+  // ========== Utility functions ==========
+  
+  /**
+   * Index the tree structure.
+   * Adds a node to the map for quick lookup.
+   * @param n - node to index
+   */
+  const indexTree = useCallback(function index(n: FileNode) {
+    nodeMap.current.set(n.id, n);
+    if (n.kind === 'directory' && n.children) {
+      n.children.forEach(child => {
+        parentMap.current.set(child.id, n);
+        index(child);
+      });
+    }
+  }, []);
+
+
+  /**
+   * Select/deselect all folders.
+   * Toggles the selection state of every folder.
+   */
+  const toggleSelectAll = useCallback(() => {
+    const allFolderIds = new Set<string>();
+    const collectFolders = (nodes: FileNode[]) => {
+      for (const node of nodes) {
+        if (node.kind === 'directory') {
+          allFolderIds.add(node.id);
+          if (node.children) collectFolders(node.children);
+        }
+      }
+    };
+    collectFolders(rootNodes);
+    
+    setConfig(prev => {
+      const newSelected = new Set(prev.selectedFolderIds);
+      // if everything is selected, deselect all; otherwise select all
+      const allSelected = allFolderIds.size > 0 && Array.from(allFolderIds).every(id => newSelected.has(id));
+      if (allSelected) {
+        allFolderIds.forEach(id => newSelected.delete(id));
+      } else {
+        allFolderIds.forEach(id => newSelected.add(id));
+      }
+      return { ...prev, selectedFolderIds: newSelected };
+    });
+  }, [rootNodes]);
+
+  /**
+   * Clear all imported paths.
+   * Removes all root nodes and resets related state.
+   */
+  const clearAllPaths = useCallback(() => {
+    if (rootNodes.length === 0) return;
+    if (!confirm('確定要清除所有已匯入的路徑嗎？')) return;
+    
+    // clear the preview
+    setPreviewSrc(prev => {
+      if (prev && prev.startsWith('blob:')) {
+        URL.revokeObjectURL(prev);
+      }
+      return null;
+    });
+    setPreviewNode(null);
+    setCurrentTags([]);
+    
+    // clear all root nodes
+    setRootNodes([]);
+    nodeMap.current.clear();
+    parentMap.current.clear();
+    
+    // reset the config
+    setConfig(prev => ({
+      ...prev,
+      selectedFolderIds: new Set(),
+      expandedFolderIds: new Set()
+    }));
+  }, [rootNodes]);
+
+  /**
+   * Collapse every expanded folder.
+   * Sets the expand state of all folders to collapsed.
+   */
+  const collapseAllFolders = useCallback(() => {
+    setConfig(prev => ({
+      ...prev,
+      expandedFolderIds: new Set()
+    }));
+  }, []);
+
+  /**
+   * Add a root node.
+   * Adds a new folder to the root list and auto-expands and selects it.
+   * @param node - root node to add
+   */
+  const addRootNode = useCallback((node: FileNode) => {
+    indexTree(node);
+    setRootNodes(prev => [...prev, node]);
+    setConfig(prev => {
+      const newExpanded = new Set(prev.expandedFolderIds);
+      newExpanded.add(node.id);
+      const newSelected = new Set(prev.selectedFolderIds);
+      newSelected.add(node.id);
+      return { ...prev, expandedFolderIds: newExpanded, selectedFolderIds: newSelected };
+    });
+  }, [indexTree]);
 
   // Load global tags on mount
   useEffect(() => {
@@ -137,7 +215,11 @@ export default function App() {
     }
   }, []);
 
-  // Save global tags
+  /**
+   * Update the global tag list.
+   * Adds a new tag to the known-tag list and saves to local storage.
+   * @param newTag - new tag to add
+   */
   const updateGlobalTags = (newTag: string) => {
     if (!knownTags.includes(newTag)) {
       const updated = [...knownTags, newTag].sort();
@@ -146,197 +228,593 @@ export default function App() {
     }
   };
 
-  // Import Folder Handler
+  /**
+   * Handle importing folders.
+   * Opens the file picker, scans the chosen folders, and adds them as root nodes.
+   */
   const handleImport = async () => {
     try {
-      // Cast window to any to access showDirectoryPicker API which might be missing in TS definitions
-      const handle = await (window as any).showDirectoryPicker();
-      const node = await scanDirectory(handle);
-      
-      // Index the tree
-      const indexNode = (n: FileNode) => {
-        nodeMap.current.set(n.id, n);
-        if (n.kind === 'directory' && n.children) {
-          n.children.forEach(c => {
-            indexNode(c);
-            if(n.kind === 'directory') parentMap.current.set(c.id, n);
-          });
+      let node: FileNode | null = null;
+      if (window.electron?.pickDirectory && window.electron?.scanDirectoryPath) {
+        const dirPath = await window.electron.pickDirectory();
+        if (!dirPath) return;
+        const persisted = await window.electron.scanDirectoryPath(dirPath);
+        if (persisted) {
+          node = mapPathNodeToFileNode(persisted);
         }
-      };
-      indexNode(node);
-
-      setRootNodes(prev => [...prev, node]);
-      // Auto expand root and select it
-      setConfig(prev => {
-        const newExpanded = new Set(prev.expandedFolderIds).add(node.id);
-        const newSelected = new Set(prev.selectedFolderIds).add(node.id);
-        return { ...prev, expandedFolderIds: newExpanded, selectedFolderIds: newSelected };
-      });
+      } else {
+        const handle = await (window as any).showDirectoryPicker();
+        node = await scanDirectory(handle);
+      }
+      if (node) {
+        addRootNode(node);
+      }
     } catch (e) {
       console.log("User cancelled or error", e);
     }
   };
 
-  // Generate Playlist
-  const generatePlaylist = useCallback(() => {
-    if (rootNodes.length === 0) return [];
+  /**
+   * Ensure the folder's tags are loaded.
+   * @param parent - parent folder node
+   * @returns tag map
+   */
+  const ensureFolderTags = useCallback(async (parent: FileNode): Promise<TagMap> => {
+    if (folderTagsCache[parent.id]) return folderTagsCache[parent.id];
+    let tags: TagMap = {};
+    if (parent.handle) {
+      tags = await loadFolderTags(parent.handle as FileSystemDirectoryHandle);
+    } else if (parent.path && window.electron?.loadFolderTagsByPath) {
+      tags = await window.electron.loadFolderTagsByPath(parent.path);
+    }
+    setFolderTagsCache(prev => ({ ...prev, [parent.id]: tags }));
+    return tags;
+  }, [folderTagsCache]);
 
-    let allImages: FileNode[] = [];
+  /**
+   * File-navigation hook.
+   */
+  const { loadFileNode } = useFileNavigation(
+    setPreviewSrc,
+    setPreviewNode,
+    setCurrentTags,
+    setClickedNodeId,
+    ensureFolderTags,
+    parentMap
+  );
+
+  /**
+   * Load a file and display its preview (alias, kept for backward compatibility).
+   * @param node - file node to load
+   */
+  const loadFile = useCallback(async (node: FileNode) => {
+    await loadFileNode(node);
+  }, [loadFileNode]);
+
+  /**
+   * Handle clicking a folder.
+   * Clicking a folder switches to its first file.
+   * @param node - clicked folder node
+   */
+  const handleFolderClick = useCallback(async (node: FileNode) => {
+    if (node.kind !== 'directory') return;
     
-    // 1. Collect relevant images based on selection
-    const traverse = (nodes: FileNode[]) => {
-      for (const node of nodes) {
-        // If node is file and its parent is selected (or checking implicit logic: usually check parent ID)
-        if (node.kind === 'file' && node.parentId && config.selectedFolderIds.has(node.parentId)) {
-          allImages.push(node);
-        } else if (node.kind === 'directory') {
-          // If directory is selected, we include its children? 
-          // The current logic: user selects folders.
-          if (config.selectedFolderIds.has(node.id)) {
-            // If folder is selected, add its direct file children
-             node.children?.forEach(c => {
-               if (c.kind === 'file') allImages.push(c);
-             });
-          }
-          // Recursively check children directories
-          if (node.children) traverse(node.children);
+    // set the click highlight
+    setClickedNodeId(node.id);
+    
+    // fetch the folder's first image
+    const firstImage = getFirstImage(node);
+    if (firstImage) {
+      await loadFile(firstImage);
+    }
+  }, [loadFile]);
+
+  useEffect(() => {
+    if (!window.electron?.loadAppState) return;
+    window.electron.loadAppState().then((state) => {
+      if (state) {
+        // restore sidebar width and other settings
+        if (state.sidebarWidth) {
+          setSidebarWidth(state.sidebarWidth);
         }
-      }
-    };
-
-    // Note: The simple traverse above might double count if we aren't careful.
-    // Better strategy: Iterate all indexed directories. If selected, add their images.
-    const selectedDirs = Array.from(config.selectedFolderIds);
-    let foldersToPlay: FileNode[] = [];
-    
-    selectedDirs.forEach(dirId => {
-      const dir = nodeMap.current.get(dirId);
-      if (dir && dir.kind === 'directory') {
-        foldersToPlay.push(dir);
+        if (state.autoDeselectReadFolders !== undefined) {
+          setConfig(prev => ({ ...prev, autoDeselectReadFolders: state.autoDeselectReadFolders! }));
+        }
+        if (state.autoPageSeconds !== undefined) {
+          setConfig(prev => ({ ...prev, autoPageSeconds: state.autoPageSeconds! }));
+        }
+        // restore the window position and size
+        if (state.windowBounds && window.electron?.setWindowBounds) {
+          window.electron.setWindowBounds(state.windowBounds).catch(e => {
+            console.error('Failed to restore window bounds', e);
+          });
+        }
+        setSavedState(state);
       }
     });
+  }, []);
 
-    if (config.playMode === 'sequential') {
-      // Sort folders by ID (alphabeticalish) to maintain tree order approximately, or use tree traversal order
-      // Let's use a full tree traversal to maintain correct "Next Folder" logic
-      const orderedImages: FileNode[] = [];
-      const traverseSeq = (nodes: FileNode[]) => {
-        for (const node of nodes) {
-           if (node.kind === 'directory') {
-             if (config.selectedFolderIds.has(node.id) && node.children) {
-               node.children.filter(c => c.kind === 'file').forEach(c => orderedImages.push(c));
-             }
-             if (node.children) traverseSeq(node.children);
-           }
-        }
-      };
-      traverseSeq(rootNodes);
-      
-      // Filter by tag if needed (omitted for slideshow per prompt requirements mostly focus on folder selection, 
-      // but prompt point 10 says "when app not playing use tag to filter". 
-      // Point 6 says "Only play selected folders". So tag filter might just be for the tree view/browsing?
-      // Assuming tag filter applies to playlist if set?)
-      // Let's assume tag filtering is for "Browsing" mode primarily. Playlist uses Selection.
-      
-      return orderedImages;
+  useEffect(() => {
+    const state = savedState;
+    if (!state || appliedSavedStateRef.current) return;
+    const persistedState = state;
 
-    } else {
-      // Random Folder Mode
-      // Shuffle the list of folders
-      const shuffledFolders = [...foldersToPlay];
-      for (let i = shuffledFolders.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [shuffledFolders[i], shuffledFolders[j]] = [shuffledFolders[j], shuffledFolders[i]];
+    const paths = (persistedState.rootPaths || []) as string[];
+    if (paths.length === 0) {
+      appliedSavedStateRef.current = true;
+      return;
+    }
+
+    const importPaths = async () => {
+      if (!window.electron?.scanDirectoryPath) {
+        appliedSavedStateRef.current = true;
+        return;
       }
 
-      // Flatten
-      const randomImages: FileNode[] = [];
-      shuffledFolders.forEach(folder => {
-        if (folder.children) {
-          folder.children.filter(c => c.kind === 'file').forEach(c => randomImages.push(c));
+      const uniquePaths = Array.from(new Set(paths));
+      for (const dirPath of uniquePaths) {
+        if (!dirPath) continue;
+        const persisted = await window.electron.scanDirectoryPath(dirPath);
+        if (persisted) {
+          addRootNode(mapPathNodeToFileNode(persisted));
         }
+      }
+
+      setConfig(prev => {
+        const selected = new Set<string>();
+        persistedState.selectedFolderIds.forEach(id => {
+          if (nodeMap.current.has(id)) selected.add(id);
+        });
+        const expanded = new Set<string>();
+        persistedState.expandedFolderIds.forEach(id => {
+          if (nodeMap.current.has(id)) expanded.add(id);
+        });
+        return {
+          ...prev,
+          selectedFolderIds: selected,
+          expandedFolderIds: expanded
+        };
       });
-      return randomImages;
-    }
+
+      if (persistedState.previewNodeId) {
+        const preview = nodeMap.current.get(persistedState.previewNodeId);
+        if (preview) {
+          loadFile(preview);
+        }
+      }
+
+      appliedSavedStateRef.current = true;
+    };
+
+    importPaths();
+  }, [savedState, addRootNode, loadFile]);
+
+  /**
+   * Generate the playlist.
+   * Builds the image play sequence from the selected folders and play mode.
+   * @returns playlist result (image array and folder boundaries)
+   */
+  const generatePlaylistLocal = useCallback((): PlaylistResult => {
+    return generatePlaylist(
+      rootNodes,
+      config.selectedFolderIds,
+      config.playMode,
+      nodeMap.current
+    );
   }, [rootNodes, config.selectedFolderIds, config.playMode]);
 
-  // Start Slideshow
-  const startSlideshow = () => {
-    const playlist = generatePlaylist();
+  /**
+   * Get all images in the current playlist (used for navigation outside slideshow mode).
+   * @returns array of images across all selected folders
+   */
+  const getAllSelectedImages = useCallback((): FileNode[] => {
+    const { images } = generatePlaylistLocal();
+    return images;
+  }, [generatePlaylistLocal]);
+
+
+  /**
+   * Start slideshow mode.
+   * Generates the playlist from the selected folders and play mode, enters fullscreen, and starts playback.
+   */
+  const startSlideshow = async () => {
+    // every time slideshow mode starts, rebuild the play sequence from the selected folders
+    const { images: playlist, folderBoundaries } = generatePlaylistLocal();
     if (playlist.length === 0) {
       alert("No images found in selected folders.");
       return;
     }
     
-    // Find starting index if previewNode is in playlist
     let startIndex = 0;
-    if (previewNode) {
-      const idx = playlist.findIndex(n => n.id === previewNode.id);
-      if (idx !== -1) startIndex = idx;
+    let reorderedPlaylist = playlist;
+    let reorderedBoundaries = folderBoundaries;
+    
+    if (config.playMode === 'sequential') {
+      // sequential mode: start from the current single-selected (highlighted) file; if none, start from the current preview file
+      const startNode = clickedNodeId ? nodeMap.current.get(clickedNodeId) : previewNode;
+      if (startNode && startNode.kind === 'file') {
+        const idx = playlist.findIndex(n => n.id === startNode.id);
+        if (idx !== -1) {
+          startIndex = 0;
+          // reorder: start from the current file, then the files after it, then the files before it
+          const before = playlist.slice(0, idx);
+          const fromCurrent = playlist.slice(idx);
+          reorderedPlaylist = [...fromCurrent, ...before];
+          
+          // recompute folder boundaries
+          reorderedBoundaries = [0];
+          let currentFolderId: string | undefined = undefined;
+          
+          for (let i = 0; i < reorderedPlaylist.length; i++) {
+            const file = reorderedPlaylist[i];
+            if (file.parentId !== currentFolderId) {
+              if (currentFolderId !== undefined) {
+                reorderedBoundaries.push(i);
+              }
+              currentFolderId = file.parentId;
+            }
+          }
+        }
+      } else if (previewNode) {
+        // if no single-selected file, use the current preview file
+        const idx = playlist.findIndex(n => n.id === previewNode.id);
+        if (idx !== -1) {
+          startIndex = 0;
+          const before = playlist.slice(0, idx);
+          const fromCurrent = playlist.slice(idx);
+          reorderedPlaylist = [...fromCurrent, ...before];
+          
+          reorderedBoundaries = [0];
+          let currentFolderId: string | undefined = undefined;
+          
+          for (let i = 0; i < reorderedPlaylist.length; i++) {
+            const file = reorderedPlaylist[i];
+            if (file.parentId !== currentFolderId) {
+              if (currentFolderId !== undefined) {
+                reorderedBoundaries.push(i);
+              }
+              currentFolderId = file.parentId;
+            }
+          }
+        }
+      }
+    } else {
+      // random-folder mode: playlistGenerator has already shuffled the folder order
+      // use the first image of the first folder directly (index 0)
+      // no need to randomize again — folder order is already randomized in generatePlaylist
+      startIndex = 0;
+      // use the already-shuffled playlist as-is; no need to reshuffle
+      reorderedPlaylist = playlist;
+      reorderedBoundaries = folderBoundaries;
     }
 
+    // find the folder containing the current index
+    let folderIdx = 0;
+    for (let i = reorderedBoundaries.length - 1; i >= 0; i--) {
+      if (startIndex >= reorderedBoundaries[i]) {
+        folderIdx = i;
+        break;
+      }
+    }
+
+    // set state first, then enter fullscreen and load the file
+    folderBoundariesRef.current = reorderedBoundaries;
+    setCurrentFolderIndex(folderIdx);
+    setFolderStartIndex(reorderedBoundaries[folderIdx] || 0);
+    
     setSlideshow({
       isActive: true,
       isPaused: false,
       currentIndex: startIndex,
       zoom: 1,
-      playlist
+      playlist: reorderedPlaylist
     });
     
-    // Load the first image
-    loadFile(playlist[startIndex]);
-  };
-
-  // Stop Slideshow
-  const stopSlideshow = () => {
-    setSlideshow(prev => ({ ...prev, isActive: false }));
-  };
-
-  // Load File Content
-  const loadFile = async (node: FileNode) => {
-    const file = await getImageFile(node);
-    if (file) {
-      const url = URL.createObjectURL(file);
-      setPreviewSrc(prev => {
-        if (prev) URL.revokeObjectURL(prev);
-        return url;
-      });
-      setPreviewNode(node);
-
-      // Load tags for this file's folder
-      if (node.parentId) {
-        const parent = parentMap.current.get(node.id);
-        if (parent && parent.kind === 'directory') {
-          // Check cache
-          if (!folderTagsCache[parent.id]) {
-            const tags = await loadFolderTags(parent.handle as FileSystemDirectoryHandle);
-            setFolderTagsCache(prev => ({ ...prev, [parent.id]: tags }));
-            setCurrentTags(tags[node.name] || []);
-          } else {
-            setCurrentTags(folderTagsCache[parent.id][node.name] || []);
-          }
-        }
-      }
+    // async operations: enter fullscreen and load the file
+    try {
+      isInitializingFullscreen.current = true;
+      await setNativeFullscreen(true);
+      // load the first image of the first folder
+      await loadFile(reorderedPlaylist[startIndex]);
+      // give a moment for fullscreen state to sync
+      setTimeout(() => {
+        isInitializingFullscreen.current = false;
+      }, 100);
+    } catch (error) {
+      console.error('Failed to start slideshow', error);
+      // if it fails, restore the state
+      setSlideshow(prev => ({ ...prev, isActive: false }));
+      isInitializingFullscreen.current = false;
     }
   };
 
-  // Navigation Logic
+  /**
+   * Navigation while not in slideshow mode.
+   * Moves to the previous/next image in browse mode.
+   * If a single file is selected, navigation stays within its folder.
+   * @param direction - direction: 'next' or 'prev'
+   */
+  const navigatePreview = useCallback(async (direction: 'next' | 'prev') => {
+    if (slideshow.isActive) return;
+    
+    // if a single file is selected, navigation stays within its folder
+    let imagesToNavigate: FileNode[] = [];
+    
+    if (clickedNodeId) {
+      const clickedNode = nodeMap.current.get(clickedNodeId);
+      if (clickedNode) {
+        // if it's a file, fetch every image in its folder
+        if (clickedNode.kind === 'file') {
+          const parent = parentMap.current.get(clickedNode.id);
+          if (parent && parent.children) {
+            imagesToNavigate = parent.children.filter(c => c.kind === 'file');
+          }
+        } else if (clickedNode.kind === 'directory' && clickedNode.children) {
+          // if it's a folder, fetch every image in it
+          imagesToNavigate = clickedNode.children.filter(c => c.kind === 'file');
+        }
+      }
+    }
+    
+    // if there's no single-selected file or no image is found, fall back to every selected folder's images
+    if (imagesToNavigate.length === 0) {
+      imagesToNavigate = getAllSelectedImages();
+    }
+    
+    if (imagesToNavigate.length === 0) return;
+    
+    // find the current preview file's position in the navigation list
+    let currentIndex = -1;
+    if (previewNode) {
+      currentIndex = imagesToNavigate.findIndex(n => n.id === previewNode.id);
+    }
+    
+    // if the current file is not in the list, use the first
+    if (currentIndex === -1) {
+      currentIndex = 0;
+    }
+    
+    let nextIndex = currentIndex + (direction === 'next' ? 1 : -1);
+    if (nextIndex < 0) nextIndex = imagesToNavigate.length - 1;
+    if (nextIndex >= imagesToNavigate.length) nextIndex = 0;
+    
+    const nextNode = imagesToNavigate[nextIndex];
+    await loadFile(nextNode);
+    
+    // update the left-side single-select highlight
+    setClickedNodeId(nextNode.id);
+  }, [slideshow.isActive, previewNode, clickedNodeId, getAllSelectedImages, loadFile]);
+
+  /**
+   * Scroll to a specific node.
+   * Expands all parent folders and scrolls the view to the node.
+   * @param nodeId - node ID to scroll to
+   */
+  const scrollToNode = useCallback((nodeId: string) => {
+    const element = nodeElementMap.current.get(nodeId);
+    if (element && treeContainerRef.current) {
+      // expand every parent folder
+      const expandParents = (nodeId: string) => {
+        const node = nodeMap.current.get(nodeId);
+        if (node && node.parentId) {
+          setConfig(prevConfig => {
+            const newExpanded = new Set(prevConfig.expandedFolderIds);
+            newExpanded.add(node.parentId!);
+            return { ...prevConfig, expandedFolderIds: newExpanded };
+          });
+          expandParents(node.parentId);
+        }
+      };
+      expandParents(nodeId);
+      
+      // wait for expansion to finish before scrolling
+      setTimeout(() => {
+        const container = treeContainerRef.current;
+        const elem = nodeElementMap.current.get(nodeId);
+        if (container && elem) {
+          const containerRect = container.getBoundingClientRect();
+          const elemRect = elem.getBoundingClientRect();
+          
+          // compute the scroll distance
+          const scrollTop = container.scrollTop;
+          const elemTop = elemRect.top - containerRect.top + scrollTop;
+          const elemBottom = elemTop + elemRect.height;
+          const containerHeight = container.clientHeight;
+          
+          // if the element is outside the visible area, scroll to an appropriate position
+          if (elemTop < scrollTop) {
+            container.scrollTo({ top: elemTop - 10, behavior: 'smooth' });
+          } else if (elemBottom > scrollTop + containerHeight) {
+            container.scrollTo({ top: elemBottom - containerHeight + 10, behavior: 'smooth' });
+          }
+        }
+      }, 100);
+    }
+  }, []);
+
+  /**
+   * Stop the slideshow.
+   * Exits fullscreen and stops playback, expands the current file's folder, collapses the rest, selects the file, and scrolls it into view.
+   */
+  const stopSlideshow = useCallback(() => {
+    if (isFullscreen) {
+      void setNativeFullscreen(false);
+    }
+    setSlideshow(prev => {
+      // when leaving slideshow mode, expand the current file's folder, collapse the rest, select the file, and scroll it into view
+      if (prev.isActive && prev.playlist[prev.currentIndex]) {
+        const currentNode = prev.playlist[prev.currentIndex];
+        
+        // collect every ancestor folder ID along the current file's path
+        const currentPathFolderIds = new Set<string>();
+        const collectParentFolders = (nodeId: string) => {
+          const node = nodeMap.current.get(nodeId);
+          if (node && node.parentId) {
+            currentPathFolderIds.add(node.parentId);
+            collectParentFolders(node.parentId);
+          }
+        };
+        collectParentFolders(currentNode.id);
+        
+        // update expand state: only expand folders along the current file's path; collapse all others
+        setConfig(prevConfig => {
+          const newExpanded = new Set<string>();
+          // keep only the folders along the current file's path
+          currentPathFolderIds.forEach(folderId => {
+            newExpanded.add(folderId);
+          });
+          return { ...prevConfig, expandedFolderIds: newExpanded };
+        });
+        
+        // set the click highlight
+        setClickedNodeId(currentNode.id);
+        setHighlightedNodeId(currentNode.id);
+        
+        // scroll to the node
+        setTimeout(() => {
+          scrollToNode(currentNode.id);
+        }, 200);
+      }
+      return { ...prev, isActive: false };
+    });
+  }, [isFullscreen, setNativeFullscreen, scrollToNode]);
+
+  /**
+   * Persist app state.
+   * Saves the current app state to local storage, including window position and selection state.
+   */
+  const persistState = useCallback(async () => {
+    if (!window.electron?.saveAppState) return;
+    const rootPaths = rootNodes.map(node => node.path).filter(Boolean) as string[];
+    
+    // get the window position and size
+    let windowBounds: { x: number; y: number; width: number; height: number } | undefined;
+    if (window.electron?.getWindowBounds) {
+      try {
+        windowBounds = await window.electron.getWindowBounds();
+      } catch (e) {
+        console.error('Failed to get window bounds', e);
+      }
+    }
+    
+    const snapshot: AppStateSnapshot = {
+      rootPaths,
+      selectedFolderIds: Array.from(config.selectedFolderIds),
+      expandedFolderIds: Array.from(config.expandedFolderIds),
+      previewNodeId: previewNode?.id ?? undefined,
+      slideshowIndex: slideshow.isActive ? slideshow.currentIndex : undefined,
+      autoDeselectReadFolders: config.autoDeselectReadFolders,
+      autoPageSeconds: config.autoPageSeconds,
+      sidebarWidth: sidebarWidth,
+      windowBounds: windowBounds
+    };
+    await window.electron.saveAppState(snapshot);
+  }, [
+    rootNodes,
+    config.selectedFolderIds,
+    config.expandedFolderIds,
+    config.autoDeselectReadFolders,
+    config.autoPageSeconds,
+    previewNode?.id,
+    slideshow.currentIndex,
+    slideshow.isActive,
+    sidebarWidth
+  ]);
+
+  useEffect(() => {
+    const timeout = window.setTimeout(() => {
+      persistState();
+    }, 400);
+    return () => window.clearTimeout(timeout);
+  }, [persistState]);
+
+  useEffect(() => {
+    const handleUnload = () => {
+      void persistState();
+    };
+    window.addEventListener('beforeunload', handleUnload);
+    return () => window.removeEventListener('beforeunload', handleUnload);
+  }, [persistState]);
+
+  /**
+   * Navigation within slideshow mode.
+   * Moves to the previous/next image in the playlist; handles folder boundaries and auto-uncheck.
+   * @param direction - direction: 'next' or 'prev'
+   */
   const navigate = useCallback((direction: 'next' | 'prev') => {
     setSlideshow(prev => {
       if (!prev.isActive) return prev;
       
+      const folderBoundaries = folderBoundariesRef.current;
       let nextIndex = prev.currentIndex + (direction === 'next' ? 1 : -1);
       
       if (nextIndex >= prev.playlist.length) {
-        alert("Playback finished!");
+        // when auto-stopping at the final image, also sync the selection and scroll
+        const lastNode = prev.playlist[prev.currentIndex];
+        if (lastNode) {
+          setHighlightedNodeId(lastNode.id);
+          scrollToNode(lastNode.id);
+        }
         return { ...prev, isActive: false };
       }
       if (nextIndex < 0) nextIndex = 0; // Clamp start
 
+      // check whether we switched to a new folder
+      let newFolderIdx = currentFolderIndex;
+      for (let i = folderBoundaries.length - 1; i >= 0; i--) {
+        if (nextIndex >= folderBoundaries[i]) {
+          newFolderIdx = i;
+          break;
+        }
+      }
+      
+      // if we've moved to a new folder, handle auto-uncheck
+      // only uncheck folders that were fully consumed
+      if (newFolderIdx !== currentFolderIndex && config.autoDeselectReadFolders) {
+        const prevFolderStart = folderStartIndex;
+        const prevFolderEnd = folderBoundaries[newFolderIdx] || prev.playlist.length;
+        // check whether the previous folder has been fully consumed (current index >= folder-end index - 1)
+        const prevFolderFullyRead = prev.currentIndex >= prevFolderEnd - 1;
+        
+        if (prevFolderFullyRead && prevFolderStart < prev.playlist.length) {
+          const prevFolderFirstImage = prev.playlist[prevFolderStart];
+          if (prevFolderFirstImage && prevFolderFirstImage.parentId) {
+            const parentNode = parentMap.current.get(prevFolderFirstImage.id);
+            if (parentNode && parentNode.kind === 'directory') {
+              setConfig(prevConfig => {
+                const newSelected = new Set(prevConfig.selectedFolderIds);
+                newSelected.delete(parentNode.id);
+                return { ...prevConfig, selectedFolderIds: newSelected };
+              });
+            }
+          }
+        }
+      }
+      
+      setCurrentFolderIndex(newFolderIdx);
+      setFolderStartIndex(folderBoundaries[newFolderIdx] || 0);
+
       loadFile(prev.playlist[nextIndex]);
       return { ...prev, currentIndex: nextIndex, zoom: 1 };
     });
-  }, []);
+  }, [currentFolderIndex, folderStartIndex, config.autoDeselectReadFolders, scrollToNode]);
+
+
+  /**
+   * Handle mouse clicks in slideshow mode.
+   * Left click: next image; right click: previous image.
+   * @param event - mouse event
+   */
+  const handleSlideshowMouse = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
+    if (!slideshow.isActive) return;
+    if (event.button === 0) {
+      event.preventDefault();
+      navigate('next');
+    } else if (event.button === 2) {
+      event.preventDefault();
+      navigate('prev');
+    }
+  }, [navigate, slideshow.isActive]);
 
   // Auto-flip Timer
   useEffect(() => {
@@ -349,34 +827,130 @@ export default function App() {
     return () => clearInterval(timer);
   }, [slideshow.isActive, slideshow.isPaused, config.autoPageSeconds, navigate]);
 
+  /**
+   * Handle wheel events.
+   * Switches images when scrolling in slideshow mode or over the preview area.
+   * Sensitivity: one switch per ~90 pixels of wheel movement.
+   * @param e - wheel event
+   */
+  const handleWheel = useCallback((e: WheelEvent) => {
+    if (slideshow.isActive) {
+      // playback state: wheel handling
+      e.preventDefault();
+      scrollAccumulator.current += Math.abs(e.deltaY);
+      if (scrollAccumulator.current >= 75) {
+        const direction = e.deltaY > 0 ? 'next' : 'prev';
+        navigate(direction);
+        scrollAccumulator.current = 0;
+      }
+    } else if (previewAreaRef.current && previewAreaRef.current.contains(e.target as Node)) {
+      // outside slideshow mode with the cursor inside the preview area
+      e.preventDefault();
+      scrollAccumulator.current += Math.abs(e.deltaY);
+      if (scrollAccumulator.current >= 75) {
+        const direction = e.deltaY > 0 ? 'next' : 'prev';
+        navigatePreview(direction);
+        scrollAccumulator.current = 0;
+      }
+    }
+  }, [slideshow.isActive, navigate, navigatePreview]);
+
+  useEffect(() => {
+    window.addEventListener('wheel', handleWheel, { passive: false });
+    return () => window.removeEventListener('wheel', handleWheel);
+  }, [handleWheel]);
+
   // Keyboard Controls
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
-      if (!slideshow.isActive) return;
-
-      switch(e.key) {
-        case 'ArrowRight': navigate('next'); break;
-        case 'ArrowLeft': navigate('prev'); break;
-        case ' ': // Space to pause
-          setSlideshow(prev => ({ ...prev, isPaused: !prev.isPaused }));
-          break;
-        case 'Escape': stopSlideshow(); break;
-        case 'ArrowUp': // Zoom In
-          setSlideshow(prev => ({ ...prev, zoom: Math.min(prev.zoom + 0.5, 5) }));
-          break;
-        case 'ArrowDown': // Zoom Out
-          setSlideshow(prev => ({ ...prev, zoom: Math.max(prev.zoom - 0.5, 0.5) }));
-          break;
-        case '0': // Reset Zoom
-          setSlideshow(prev => ({ ...prev, zoom: 1 }));
-          break;
+      if (slideshow.isActive) {
+        // keyboard controls during playback
+        switch(e.key) {
+          case 'ArrowRight':
+            navigate('next');
+            break;
+          case 'ArrowLeft':
+            navigate('prev');
+            break;
+          case ' ':
+            setSlideshow(prev => ({ ...prev, isPaused: !prev.isPaused }));
+            break;
+          case 'Escape':
+            e.preventDefault();
+            stopSlideshow();
+            break;
+          case 'ArrowUp':
+            setSlideshow(prev => ({ ...prev, zoom: Math.min(prev.zoom + 0.5, 5) }));
+            break;
+          case 'ArrowDown':
+            setSlideshow(prev => ({ ...prev, zoom: Math.max(prev.zoom - 0.5, 0.5) }));
+            break;
+          case '0':
+            setSlideshow(prev => ({ ...prev, zoom: 1 }));
+            break;
+        }
+      } else {
+        // keyboard controls outside slideshow mode
+        switch(e.key) {
+          case 'ArrowRight':
+            e.preventDefault();
+            navigatePreview('next');
+            break;
+          case 'ArrowLeft':
+            e.preventDefault();
+            navigatePreview('prev');
+            break;
+        }
       }
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [slideshow.isActive, navigate]);
+  }, [slideshow.isActive, navigate, navigatePreview, stopSlideshow]);
 
-  // Tag Editing
+  /**
+   * Handle mouse events on the preview area while not in slideshow mode.
+   * Left click: next image; right click: previous image.
+   * @param event - mouse event
+   */
+  const handlePreviewMouse = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
+    if (slideshow.isActive) return;
+    
+    if (event.button === 0) {
+      // left click: next
+      event.preventDefault();
+      navigatePreview('next');
+    } else if (event.button === 2) {
+      // right click: previous
+      event.preventDefault();
+      navigatePreview('prev');
+    }
+  }, [slideshow.isActive, navigatePreview]);
+
+  /**
+   * Exit fullscreen when playback becomes inactive.
+   */
+  useEffect(() => {
+    if (!slideshow.isActive) {
+      setNativeFullscreen(false);
+    }
+  }, [slideshow.isActive, setNativeFullscreen]);
+
+  /**
+   * Listen for fullscreen-state changes.
+   * If the user manually exits fullscreen during playback, stop the slideshow.
+   * Note: we exclude the initialization window to avoid accidentally stopping playback while entering fullscreen.
+   */
+  useEffect(() => {
+    if (slideshow.isActive && !isFullscreen && !isInitializingFullscreen.current) {
+      stopSlideshow();
+    }
+  }, [isFullscreen, slideshow.isActive, stopSlideshow]);
+
+  /**
+   * Handle adding a tag.
+   * Adds a tag to the currently previewed file and updates the local cache and filesystem.
+   * @param tag - tag to add
+   */
   const handleAddTag = async (tag: string) => {
     if (!previewNode || !previewNode.parentId) return;
     const parentId = previewNode.parentId;
@@ -400,11 +974,19 @@ export default function App() {
       setCurrentTags(newFileTags);
       setTagInput('');
 
-      // Persist to hidden file
+      if (parentNode.handle) {
       await saveFolderTags(parentNode.handle as FileSystemDirectoryHandle, newFolderTags);
+      } else if (parentNode.path && window.electron?.saveFolderTagsByPath) {
+        await window.electron.saveFolderTagsByPath(parentNode.path, newFolderTags);
+      }
     }
   };
 
+  /**
+   * Handle removing a tag.
+   * Removes the tag from the currently previewed file and updates both the local cache and the filesystem.
+   * @param tagToRemove - tag to remove
+   */
   const handleRemoveTag = async (tagToRemove: string) => {
     if (!previewNode || !previewNode.parentId) return;
     const parentId = previewNode.parentId;
@@ -419,11 +1001,21 @@ export default function App() {
     setFolderTagsCache(prev => ({ ...prev, [parentId]: newFolderTags }));
     setCurrentTags(newFileTags);
 
+    if (parentNode.handle) {
     await saveFolderTags(parentNode.handle as FileSystemDirectoryHandle, newFolderTags);
+    } else if (parentNode.path && window.electron?.saveFolderTagsByPath) {
+      await window.electron.saveFolderTagsByPath(parentNode.path, newFolderTags);
+    }
   };
 
-  // Helper for recursive selection
-  const toggleSelection = (nodeId: string, isSelected: boolean) => {
+
+  /**
+   * Toggle a node's selection state.
+   * Recursively updates the folder and its subfolders and handles preview switching.
+   * @param nodeId - node ID to toggle
+   * @param isSelected - whether the node is selected
+   */
+  const toggleSelection = useCallback(async (nodeId: string, isSelected: boolean) => {
     const node = nodeMap.current.get(nodeId);
     if (!node) return;
 
@@ -446,239 +1038,181 @@ export default function App() {
     }
     
     setConfig(prev => ({ ...prev, selectedFolderIds: toUpdate }));
+    
+    // handle preview switching
+    if (!slideshow.isActive) {
+      // if the currently displayed file/folder is being deselected
+      if (!isSelected && previewNode) {
+        const isCurrentNodeOrParent = previewNode.id === nodeId || 
+          (node.kind === 'directory' && previewNode.parentId === nodeId) ||
+          (previewNode.parentId && nodeMap.current.get(previewNode.parentId)?.id === nodeId);
+        
+        if (isCurrentNodeOrParent) {
+          // find the first image of any other selected file/folder
+          const firstImage = getFirstImageFromSelectedIds(toUpdate as Set<string>, rootNodes);
+          if (firstImage) {
+            await loadFile(firstImage);
+          } else {
+            // nothing selected; clear the preview
+            setPreviewSrc(prev => {
+              if (prev && prev.startsWith('blob:')) {
+                URL.revokeObjectURL(prev);
+              }
+              return null;
+            });
+            setPreviewNode(null);
+            setCurrentTags([]);
+          }
+        }
+      } else if (isSelected && !previewNode) {
+        // if the right-side preview is empty and the user checks any folder/file, show that file or the folder's first file on the right
+        const firstImage = getFirstImage(node);
+        if (firstImage) {
+          await loadFile(firstImage);
+        }
+      }
+    }
+  }, [config.selectedFolderIds, previewNode, slideshow.isActive, getFirstImageFromSelectedIds, getFirstImage, loadFile]);
+
+  // ========== Splitter-bar drag handling ==========
+  
+  /**
+   * Handle drag start.
+   */
+  const handleDragStart = useCallback((e: React.MouseEvent) => {
+    e.preventDefault();
+    setIsDragging(true);
+  }, []);
+
+  /**
+   * Handle drag move.
+   */
+  const handleDrag = useCallback((e: MouseEvent) => {
+    if (!isDragging) return;
+    const newWidth = Math.max(200, Math.min(800, e.clientX));
+    setSidebarWidth(newWidth);
+  }, [isDragging]);
+
+  /**
+   * Handle drag end.
+   */
+  const handleDragEnd = useCallback(() => {
+    setIsDragging(false);
+  }, []);
+
+  /**
+   * Listen for drag events.
+   */
+  useEffect(() => {
+    if (isDragging) {
+      document.addEventListener('mousemove', handleDrag);
+      document.addEventListener('mouseup', handleDragEnd);
+      document.body.style.cursor = 'col-resize';
+      document.body.style.userSelect = 'none';
+      return () => {
+        document.removeEventListener('mousemove', handleDrag);
+        document.removeEventListener('mouseup', handleDragEnd);
+        document.body.style.cursor = '';
+        document.body.style.userSelect = '';
+      };
+    }
+  }, [isDragging, handleDrag, handleDragEnd]);
+
+  // ========== Render helpers ==========
+
+  /**
+   * Compute playback progress info.
+   * Returns the current folder's progress and a countdown number (shown for the last few images).
+   * @returns progress percentage and countdown number
+   */
+  const getProgressInfo = () => {
+    if (!slideshow.isActive || slideshow.playlist.length === 0) {
+      return { progress: 0, countdown: null };
+    }
+    
+    const folderBoundaries = folderBoundariesRef.current;
+    const currentFolderStart = folderStartIndex;
+    const currentFolderEnd = folderBoundaries[currentFolderIndex + 1] || slideshow.playlist.length;
+    const currentFolderTotal = currentFolderEnd - currentFolderStart;
+    const currentFolderProgress = slideshow.currentIndex - currentFolderStart + 1;
+    const progress = currentFolderTotal > 0 ? currentFolderProgress / currentFolderTotal : 0;
+    
+    // check whether this is the final folder
+    const isLastFolder = currentFolderIndex === folderBoundaries.length - 1;
+    let countdown: number | null = null;
+    if (isLastFolder) {
+      const remaining = currentFolderTotal - currentFolderProgress;
+      if (remaining <= 6 && remaining > 0) {
+        countdown = remaining;
+      }
+    }
+    
+    return { progress, countdown };
   };
 
-  // --- RENDER ---
+  // ========== Rendering ==========
 
-  // Slideshow View
+  // slideshow view
   if (slideshow.isActive) {
+    const { progress, countdown } = getProgressInfo();
+    
     return (
-      <div className="fixed inset-0 bg-black flex items-center justify-center z-50 overflow-hidden">
-        {/* Main Image */}
-        {previewSrc && (
-          <img 
-            src={previewSrc} 
-            alt="Slideshow"
-            className="transition-transform duration-300 ease-out"
-            style={{ 
-              maxWidth: '100%', 
-              maxHeight: '100%', 
-              objectFit: 'contain',
-              transform: `scale(${slideshow.zoom})`
-            }} 
-          />
-        )}
-
-        {/* Overlay Control (Visible when paused) */}
-        {slideshow.isPaused && (
-          <div className="absolute inset-x-0 bottom-0 bg-gray-900/90 text-white p-6 backdrop-blur-sm border-t border-gray-700 animate-in slide-in-from-bottom-5">
-            <div className="max-w-6xl mx-auto flex flex-col gap-4">
-              
-              {/* Header Info */}
-              <div className="flex justify-between items-start">
-                <div>
-                   <h2 className="text-xl font-bold truncate max-w-2xl">{previewNode?.name}</h2>
-                   <p className="text-gray-400 text-sm font-mono truncate max-w-3xl">{previewNode?.parentId}</p>
-                </div>
-                <button onClick={stopSlideshow} className="p-2 hover:bg-gray-700 rounded-full text-red-400 transition-colors">
-                  <X size={24} />
-                </button>
-              </div>
-
-              {/* Tag Editor */}
-              <div className="flex flex-wrap gap-2 items-center">
-                <TagIcon size={18} className="text-yellow-500" />
-                {currentTags.map(tag => (
-                  <span key={tag} className="bg-gray-700 px-2 py-1 rounded-md text-sm flex items-center gap-1">
-                    {tag}
-                    <button onClick={() => handleRemoveTag(tag)} className="hover:text-red-400"><X size={12}/></button>
-                  </span>
-                ))}
-                
-                <div className="relative group">
-                  <input 
-                    type="text" 
-                    value={tagInput}
-                    onChange={(e) => setTagInput(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') handleAddTag(tagInput);
-                    }}
-                    placeholder="+ Add Tag"
-                    className="bg-gray-800 border border-gray-600 rounded px-2 py-1 text-sm focus:outline-none focus:border-blue-500 w-32 focus:w-48 transition-all"
-                  />
-                  {/* Autocomplete Dropdown */}
-                  {tagInput && (
-                    <div className="absolute bottom-full left-0 w-full bg-gray-800 border border-gray-600 rounded mb-1 max-h-32 overflow-y-auto hidden group-focus-within:block">
-                      {knownTags.filter(t => t.toLowerCase().includes(tagInput.toLowerCase())).map(t => (
-                        <div 
-                          key={t} 
-                          className="px-2 py-1 hover:bg-blue-600 cursor-pointer text-sm"
-                          onClick={() => handleAddTag(t)}
-                        >
-                          {t}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {/* Controls */}
-              <div className="flex items-center justify-between mt-2">
-                <div className="flex items-center gap-4">
-                  <div className="text-sm text-gray-400">
-                    Zoom: {Math.round(slideshow.zoom * 100)}%
-                  </div>
-                  <div className="text-sm text-gray-400">
-                    Image {slideshow.currentIndex + 1} / {slideshow.playlist.length}
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-6">
-                   <button onClick={() => navigate('prev')} className="p-2 bg-gray-800 rounded-full hover:bg-gray-700"><ArrowLeft /></button>
-                   <button 
-                      onClick={() => setSlideshow(prev => ({...prev, isPaused: false}))}
-                      className="p-4 bg-blue-600 rounded-full hover:bg-blue-500 shadow-lg shadow-blue-900/50"
-                   >
-                     <Play fill="white" />
-                   </button>
-                   <button onClick={() => navigate('next')} className="p-2 bg-gray-800 rounded-full hover:bg-gray-700"><ArrowRight /></button>
-                </div>
-
-                <div className="w-[100px]"></div> {/* Spacer */}
-              </div>
-
-            </div>
-          </div>
-        )}
-      </div>
+      <SlideshowView
+        slideshow={slideshow}
+        setSlideshow={setSlideshow}
+        previewNode={previewNode}
+        previewSrc={previewSrc}
+        currentTags={currentTags}
+        tagInput={tagInput}
+        setTagInput={setTagInput}
+        knownTags={knownTags}
+        isFullscreen={isFullscreen}
+        progress={progress}
+        countdown={countdown}
+        onMouseDown={handleSlideshowMouse}
+        onStop={stopSlideshow}
+        onNavigate={navigate}
+        onToggleFullscreen={toggleFullscreen}
+        onAddTag={handleAddTag}
+        onRemoveTag={handleRemoveTag}
+      />
     );
   }
 
-  // Browsing View
+  // browse-mode view
   return (
-    <div className="flex h-screen bg-gray-950 text-gray-200 overflow-hidden">
-      
-      {/* Sidebar */}
-      <div className="w-80 bg-gray-900 border-r border-gray-800 flex flex-col shrink-0">
-        <div className="p-4 border-b border-gray-800">
-          <h1 className="text-xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-blue-400 to-purple-400 mb-4">
-            ImmerseView Pro
-          </h1>
-          <button 
-            onClick={handleImport}
-            className="w-full flex items-center justify-center gap-2 bg-gray-800 hover:bg-gray-700 text-white py-2 px-4 rounded-md transition-colors border border-gray-700"
-          >
-            <FolderOpen size={18} /> Import Folders
-          </button>
-        </div>
-
-        {/* Tree Container */}
-        <div className="flex-1 overflow-y-auto p-2">
-           {rootNodes.map(node => (
-             <TreeNode 
-               key={node.id} 
-               node={node} 
-               config={config} 
-               onToggleExpand={(id) => setConfig(prev => {
-                 const newSet = new Set(prev.expandedFolderIds);
-                 if (newSet.has(id)) newSet.delete(id); else newSet.add(id);
-                 return { ...prev, expandedFolderIds: newSet };
-               })}
-               onToggleSelect={(id, val) => toggleSelection(id, val)}
-               onSelectNode={(node) => loadFile(node)}
-               searchTags={{}}
-             />
-           ))}
-           {rootNodes.length === 0 && (
-             <div className="text-center text-gray-600 mt-10 p-4">
-               Import folders to begin.<br/>Recursively scans for images.
-             </div>
-           )}
-        </div>
-
-        {/* Settings Panel */}
-        <div className="p-4 border-t border-gray-800 bg-gray-900/50">
-           <div className="space-y-4">
-             <div>
-               <label className="text-xs text-gray-500 uppercase font-semibold block mb-2">Tag Filter</label>
-               <input 
-                  type="text" 
-                  value={tagFilter}
-                  onChange={(e) => setTagFilter(e.target.value)}
-                  placeholder="Filter files by tag..."
-                  className="w-full bg-gray-800 border border-gray-700 rounded px-2 py-1 text-sm focus:border-blue-500 outline-none"
-               />
-             </div>
-
-             <div className="flex justify-between items-center">
-               <span className="text-sm">Auto-Flip</span>
-               <div className="flex items-center gap-2">
-                  <input 
-                    type="number" 
-                    value={config.autoPageSeconds}
-                    onChange={(e) => setConfig({...config, autoPageSeconds: parseInt(e.target.value) || 5})}
-                    className="w-12 bg-gray-800 border border-gray-700 rounded px-1 text-center text-sm" 
-                  />
-                  <span className="text-xs text-gray-500">sec</span>
-               </div>
-             </div>
-
-             <div className="flex gap-2">
-                <button 
-                  onClick={() => setConfig({...config, playMode: 'sequential'})}
-                  className={`flex-1 py-2 rounded flex items-center justify-center gap-2 text-xs ${config.playMode === 'sequential' ? 'bg-blue-600 text-white' : 'bg-gray-800 text-gray-400'}`}
-                >
-                  <Repeat size={14} /> Sequential
-                </button>
-                <button 
-                  onClick={() => setConfig({...config, playMode: 'random-folder'})}
-                  className={`flex-1 py-2 rounded flex items-center justify-center gap-2 text-xs ${config.playMode === 'random-folder' ? 'bg-purple-600 text-white' : 'bg-gray-800 text-gray-400'}`}
-                >
-                  <Shuffle size={14} /> Random Dir
-                </button>
-             </div>
-
-             <button 
-               onClick={startSlideshow}
-               className="w-full py-3 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-bold rounded shadow-lg flex items-center justify-center gap-2 transition-all active:scale-95"
-             >
-               <Play size={18} fill="currentColor" /> Start Presentation
-             </button>
-           </div>
-        </div>
-      </div>
-
-      {/* Main Preview Area */}
-      <div className="flex-1 bg-black flex flex-col relative">
-        {previewSrc ? (
-          <>
-            <div className="flex-1 flex items-center justify-center p-4 overflow-hidden">
-               <img src={previewSrc} className="max-w-full max-h-full object-contain shadow-2xl" alt="Preview" />
-            </div>
-            
-            {/* Info Bar */}
-            <div className="h-12 bg-gray-900 border-t border-gray-800 flex items-center px-4 justify-between shrink-0">
-               <div className="flex items-center gap-4 overflow-hidden">
-                 <span className="text-sm font-semibold truncate text-gray-200">{previewNode?.name}</span>
-                 <span className="text-xs text-gray-500 truncate max-w-md">{previewNode?.parentId}</span>
-               </div>
-               <div className="flex gap-2">
-                 {currentTags.map(t => (
-                   <span key={t} className="text-xs bg-gray-800 text-gray-300 px-2 py-0.5 rounded border border-gray-700">{t}</span>
-                 ))}
-               </div>
-            </div>
-          </>
-        ) : (
-          <div className="flex-1 flex flex-col items-center justify-center text-gray-600">
-             <div className="w-16 h-16 rounded-2xl bg-gray-900 flex items-center justify-center mb-4">
-               <FileIcon size={32} />
-             </div>
-             <p>Select an image to preview</p>
-          </div>
-        )}
-      </div>
-    </div>
+    <BrowsingView
+      rootNodes={rootNodes}
+      config={config}
+      setConfig={setConfig}
+      sidebarWidth={sidebarWidth}
+      sidebarRef={sidebarRef}
+      treeContainerRef={treeContainerRef}
+      previewNode={previewNode}
+      previewSrc={previewSrc}
+      currentTags={currentTags}
+      tagFilter={tagFilter}
+      setTagFilter={setTagFilter}
+      slideshow={slideshow}
+      previewAreaRef={previewAreaRef}
+      highlightedNodeId={highlightedNodeId}
+      clickedNodeId={clickedNodeId}
+      nodeElementMap={nodeElementMap}
+      onImport={handleImport}
+      onToggleSelectAll={toggleSelectAll}
+      onToggleExpand={(id) => setConfig(prev => {
+        const newSet = new Set(prev.expandedFolderIds);
+        if (newSet.has(id)) newSet.delete(id); else newSet.add(id);
+        return { ...prev, expandedFolderIds: newSet };
+      })}
+      onToggleSelect={toggleSelection}
+      onSelectNode={loadFile}
+      onFolderClick={handleFolderClick}
+      onPreviewMouse={handlePreviewMouse}
+      onDragStart={handleDragStart}
+      onStartSlideshow={startSlideshow}
+      onClearAllPaths={clearAllPaths}
+      onCollapseAllFolders={collapseAllFolders}
+    />
   );
 }

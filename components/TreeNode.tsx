@@ -1,0 +1,171 @@
+import React from 'react';
+import { FileNode, AppConfig } from '../types';
+import { smartTruncateName } from '../services/fileSystem';
+import { Folder, File as FileIcon, ChevronRight, ChevronDown, CheckSquare, Square } from 'lucide-react';
+
+/**
+ * Props for TreeNode.
+ */
+export type TreeNodeProps = {
+  /** Node to display. */
+  node: FileNode;
+  /** Node depth in the tree (used for indentation). */
+  level?: number;
+  /** App config (including expand/selection state). */
+  config: AppConfig;
+  /** Callback to toggle expand state. */
+  onToggleExpand: (id: string) => void;
+  /** Callback to toggle selection. */
+  onToggleSelect: (id: string, selected: boolean) => void;
+  /** Node-selection callback (used to load a file). */
+  onSelectNode: (node: FileNode) => void;
+  /** Search tags (not currently used). */
+  searchTags: Record<string, string[]>;
+  /** Currently highlighted node ID (used for scroll positioning). */
+  highlightedNodeId?: string | null;
+  /** Currently clicked node ID (used for click-highlight display). */
+  clickedNodeId?: string | null;
+  /** Node-element ref callback (used for scroll positioning). */
+  nodeRef?: (node: FileNode, element: HTMLDivElement | null) => void;
+  /** Sidebar width (used to compute filename truncation length). */
+  sidebarWidth?: number;
+  /** Callback for folder clicks. */
+  onFolderClick?: (node: FileNode) => void;
+};
+
+/**
+ * Recursive tree-node component.
+ * Renders folder/file tree structures.
+ */
+export const TreeNode: React.FC<TreeNodeProps> = ({
+  node, 
+  level = 0, 
+  config, 
+  onToggleExpand, 
+  onToggleSelect,
+  onSelectNode,
+  searchTags,
+  highlightedNodeId,
+  clickedNodeId,
+  nodeRef,
+  sidebarWidth = 320,
+  onFolderClick
+}) => {
+  const isExpanded = config.expandedFolderIds.has(node.id);
+  const isSelected = config.selectedFolderIds.has(node.id);
+  const isHighlighted = highlightedNodeId === node.id;
+  const isClicked = clickedNodeId === node.id;
+  
+  /**
+   * Ref callback for a node element.
+   * Uses a plain ref callback (no useCallback) to avoid hook-order issues.
+   */
+  const setNodeRef = (element: HTMLDivElement | null) => {
+    if (nodeRef) {
+      nodeRef(node, element);
+    }
+  };
+
+  /**
+   * Handle clicks on the select button.
+   * Stops propagation so the parent's expand/collapse handler is not triggered.
+   */
+  const handleSelect = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    onToggleSelect(node.id, !isSelected);
+  };
+
+  // if it's a file node, render the file item
+  if (node.kind === 'file') {
+    return (
+      <div 
+        ref={setNodeRef}
+        className={`flex items-center py-1.5 px-2 hover:bg-gray-800 cursor-pointer text-sm text-gray-300 transition-colors rounded ${
+          isHighlighted ? 'bg-blue-900/50 border-l-2 border-blue-400' : ''
+        } ${
+          isClicked ? 'bg-purple-900/50 border-l-2 border-purple-400' : ''
+        }`}
+        style={{ paddingLeft: `${level * 16 + 12}px` }}
+        onClick={() => onSelectNode(node)}
+      >
+        <FileIcon size={14} className="mr-2 text-blue-400 shrink-0" />
+        <span 
+          title={node.name} 
+          className="line-clamp-2 break-words"
+          style={{ maxWidth: 'calc(100% - 30px)' }}
+        >
+          {smartTruncateName(node.name, Math.max(20, Math.floor((sidebarWidth - level * 16 - 50) / 8)))}
+        </span>
+      </div>
+    );
+  }
+
+  // if it's a folder node, render the folder item and its children
+  return (
+    <div>
+      <div 
+        ref={setNodeRef}
+        className={`flex items-center py-1.5 px-2 hover:bg-gray-800 cursor-pointer text-sm font-medium text-gray-200 select-none transition-colors rounded ${
+          isHighlighted ? 'bg-blue-900/50 border-l-2 border-blue-400' : ''
+        } ${
+          isClicked ? 'bg-purple-900/50 border-l-2 border-purple-400' : ''
+        }`}
+        style={{ paddingLeft: `${level * 16}px` }}
+        onClick={(e) => {
+          // if the click is on the select button or the expand/collapse icon, skip the folder-click handler
+          const target = e.target as HTMLElement;
+          if (target.closest('button') || target.closest('.mr-1')) {
+            // only handle expand/collapse; don't handle folder click
+            return;
+          }
+          // handle folder click (switch to the first file)
+          if (onFolderClick) {
+            onFolderClick(node);
+          }
+          // also expand/collapse the folder
+          onToggleExpand(node.id);
+        }}
+      >
+        <button 
+          onClick={handleSelect}
+          className="p-1 hover:text-white text-gray-400 mr-1 shrink-0"
+        >
+          {isSelected ? <CheckSquare size={14} className="text-green-500" /> : <Square size={14} />}
+        </button>
+        <div className="mr-1 text-gray-500 shrink-0">
+          {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+        </div>
+        <Folder size={16} className="mr-2 text-yellow-500 shrink-0" />
+        <span 
+          title={node.name} 
+          className="line-clamp-2 break-words"
+          style={{ maxWidth: 'calc(100% - 60px)' }}
+        >
+          {smartTruncateName(node.name, Math.max(20, Math.floor((sidebarWidth - level * 16 - 80) / 8)))}
+        </span>
+      </div>
+      {isExpanded && node.children && (
+        <div>
+          {node.children.map(child => (
+            <TreeNode 
+              key={child.id} 
+              node={child} 
+              level={level + 1} 
+              config={config} 
+              onToggleExpand={onToggleExpand} 
+              onToggleSelect={onToggleSelect}
+              onSelectNode={onSelectNode}
+              searchTags={searchTags}
+              highlightedNodeId={highlightedNodeId}
+              clickedNodeId={clickedNodeId}
+              nodeRef={nodeRef}
+              sidebarWidth={sidebarWidth}
+              onFolderClick={onFolderClick}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
+

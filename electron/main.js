@@ -1,0 +1,201 @@
+import path from 'path';
+import { fileURLToPath } from 'url';
+import fs from 'fs';
+import { promises as fsPromises } from 'fs';
+import zlib from 'zlib';
+import { app, BrowserWindow, ipcMain, dialog } from 'electron';
+import { scanDirectoryPath, loadFolderTagsByPath, saveFolderTagsByPath } from './nodeFileSystem.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const devServerUrl = process.env.VITE_DEV_SERVER_URL ?? 'http://127.0.0.1:5173';
+const isDevelopment = process.env.NODE_ENV === 'development';
+const STATE_FILE_NAME = 'playback-state.bin';
+
+const getStateFilePath = () => {
+  const userDataDir = app.getPath('userData');
+  return path.join(userDataDir, STATE_FILE_NAME);
+};
+
+let mainWindow;
+
+const createMainWindow = async (bounds) => {
+  const defaultBounds = { width: 1280, height: 720, x: undefined, y: undefined };
+  const windowBounds = bounds || defaultBounds;
+  
+  mainWindow = new BrowserWindow({
+    width: windowBounds.width || 1280,
+    height: windowBounds.height || 720,
+    x: windowBounds.x,
+    y: windowBounds.y,
+    show: false,
+    fullscreenable: true,
+    autoHideMenuBar: true,
+    webPreferences: {
+      contextIsolation: true,
+      preload: path.join(__dirname, 'preload.js'),
+    }
+  });
+
+  if (isDevelopment) {
+    await mainWindow.loadURL(devServerUrl);
+    mainWindow.webContents.openDevTools({ mode: 'detach' });
+  } else {
+    await mainWindow.loadFile(path.join(__dirname, '../dist/index.html'));
+  }
+
+  mainWindow.once('ready-to-show', () => {
+    mainWindow?.show();
+  });
+
+  mainWindow.on('enter-full-screen', () => {
+    mainWindow?.webContents.send('fullscreen-changed', true);
+  });
+
+  mainWindow.on('leave-full-screen', () => {
+    mainWindow?.webContents.send('fullscreen-changed', false);
+  });
+
+  mainWindow.on('close', () => {
+    mainWindow = null;
+  });
+
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+    if (process.platform !== 'darwin') {
+      app.quit();
+    }
+  });
+};
+
+ipcMain.handle('toggle-fullscreen', () => {
+  if (!mainWindow) return false;
+  const nextState = !mainWindow.isFullScreen();
+  mainWindow.setFullScreen(nextState);
+  return nextState;
+});
+
+ipcMain.handle('set-fullscreen', (_event, value) => {
+  if (!mainWindow) return false;
+  const nextState = Boolean(value);
+  mainWindow.setFullScreen(nextState);
+  return nextState;
+});
+
+ipcMain.handle('is-fullscreen', () => {
+  return mainWindow?.isFullScreen() ?? false;
+});
+
+ipcMain.handle('save-app-state', async (_event, state) => {
+  try {
+    const payload = JSON.stringify({ version: 1, state });
+    const compressed = zlib.deflateSync(payload);
+    await fsPromises.writeFile(getStateFilePath(), compressed);
+    return true;
+  } catch (e) {
+    console.error('Failed to save app state', e);
+    return false;
+  }
+});
+
+ipcMain.handle('load-app-state', async () => {
+  try {
+    const filePath = getStateFilePath();
+    await fsPromises.access(filePath, fs.constants.R_OK);
+    const compressed = await fsPromises.readFile(filePath);
+    const raw = zlib.inflateSync(compressed);
+    const parsed = JSON.parse(raw.toString('utf-8'));
+    return parsed?.state ?? null;
+  } catch {
+    return null;
+  }
+});
+
+ipcMain.handle('pick-directory', async () => {
+  const result = await dialog.showOpenDialog({
+    properties: ['openDirectory']
+  });
+  if (result.canceled || result.filePaths.length === 0) return null;
+  return result.filePaths[0];
+});
+
+ipcMain.handle('scan-directory-path', async (_event, dirPath) => {
+  try {
+    return await scanDirectoryPath(dirPath);
+  } catch (e) {
+    console.error('Failed to scan directory path', e);
+    return null;
+  }
+});
+
+ipcMain.handle('load-folder-tags-path', async (_event, dirPath) => {
+  try {
+    return await loadFolderTagsByPath(dirPath);
+  } catch (e) {
+    console.error('Failed to load tags', e);
+    return {};
+  }
+});
+
+ipcMain.handle('save-folder-tags-path', async (_event, dirPath, tags) => {
+  try {
+    await saveFolderTagsByPath(dirPath, tags);
+    return true;
+  } catch (e) {
+    console.error('Failed to save tags', e);
+    return false;
+  }
+});
+
+ipcMain.handle('get-window-bounds', () => {
+  if (!mainWindow) return null;
+  const bounds = mainWindow.getBounds();
+  return {
+    x: bounds.x,
+    y: bounds.y,
+    width: bounds.width,
+    height: bounds.height
+  };
+});
+
+ipcMain.handle('set-window-bounds', (_event, bounds) => {
+  if (!mainWindow) return false;
+  try {
+    mainWindow.setBounds(bounds);
+    return true;
+  } catch (e) {
+    console.error('Failed to set window bounds', e);
+    return false;
+  }
+});
+
+app.whenReady().then(async () => {
+  // load the saved window position and size
+  let savedBounds = null;
+  try {
+    const filePath = getStateFilePath();
+    await fsPromises.access(filePath, fs.constants.R_OK);
+    const compressed = await fsPromises.readFile(filePath);
+    const raw = zlib.inflateSync(compressed);
+    const parsed = JSON.parse(raw.toString('utf-8'));
+    if (parsed?.state?.windowBounds) {
+      savedBounds = parsed.state.windowBounds;
+    }
+  } catch {
+    // ignore the error and fall back to defaults
+  }
+  
+  await createMainWindow(savedBounds);
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) {
+      createMainWindow();
+    }
+  });
+});
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') {
+    app.quit();
+  }
+});
+

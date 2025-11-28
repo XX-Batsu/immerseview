@@ -1,0 +1,26 @@
+<svg width="512" height="512" viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg">
+  <!-- 書本背景 -->
+  <rect x="128" y="96" width="256" height="320" fill="#2d3748" stroke="#4a5568" stroke-width="8"/>
+  
+  <!-- 書頁 -->
+  <rect x="144" y="112" width="224" height="288" fill="#1a202c"/>
+  
+  <!-- 書脊 -->
+  <rect x="128" y="96" width="16" height="320" fill="#4a5568"/>
+  
+  <!-- 書頁分隔線 -->
+  <line x1="256" y1="112" x2="256" y2="400" stroke="#4a5568" stroke-width="2"/>
+  
+  <!-- 書本裝訂線（幾何線條） -->
+  <line x1="144" y1="200" x2="240" y2="200" stroke="#718096" stroke-width="3"/>
+  <line x1="144" y1="240" x2="240" y2="240" stroke="#718096" stroke-width="3"/>
+  <line x1="144" y1="280" x2="240" y2="280" stroke="#718096" stroke-width="3"/>
+  
+  <line x1="272" y1="200" x2="368" y2="200" stroke="#718096" stroke-width="3"/>
+  <line x1="272" y1="240" x2="368" y2="240" stroke="#718096" stroke-width="3"/>
+  <line x1="272" y1="280" x2="368" y2="280" stroke="#718096" stroke-width="3"/>
+  
+  <!-- 書籤（簡單幾何形狀） -->
+  <rect x="360" y="120" width="8" height="80" fill="#4299e1" rx="2"/>
+</svg>
+

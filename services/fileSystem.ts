@@ -15,6 +15,29 @@ export const truncateName = (name: string, maxLength: number = 64): string => {
   return name.substring(0, maxLength - 3) + '...';
 };
 
+// smart filename truncation: show head and tail, replace middle with ... (works for two-line display)
+export const smartTruncateName = (name: string, maxChars: number = 40): string => {
+  if (name.length <= maxChars) return name;
+  
+  const extIndex = name.lastIndexOf('.');
+  if (extIndex === -1) {
+    // no file extension
+    const head = name.substring(0, Math.floor(maxChars / 2) - 2);
+    const tail = name.substring(name.length - Math.floor(maxChars / 2) + 2);
+    return `${head}...${tail}`;
+  }
+  
+  const ext = name.substring(extIndex);
+  const baseName = name.substring(0, extIndex);
+  const maxBaseChars = maxChars - ext.length - 3; // 3 for "..."
+  
+  if (baseName.length <= maxBaseChars) return name;
+  
+  const head = baseName.substring(0, Math.floor(maxBaseChars / 2) - 1);
+  const tail = baseName.substring(baseName.length - Math.floor(maxBaseChars / 2) + 1);
+  return `${head}...${tail}${ext}`;
+};
+
 // Check if file is hidden (starts with .)
 const isHidden = (name: string) => name.startsWith('.');
 

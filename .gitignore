@@ -9,8 +9,11 @@ lerna-debug.log*
 
 node_modules
 dist
+dist-electron
 dist-ssr
+.pnpm-store
 *.local
+.electron-cache
 
 # Editor directories and files
 .vscode/*

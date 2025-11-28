@@ -3,7 +3,8 @@ export interface FileNode {
   id: string; // Virtual path string constructed during scan
   name: string;
   kind: 'file' | 'directory';
-  handle: FileSystemHandle;
+  handle?: FileSystemHandle;
+  path?: string;
   children?: FileNode[];
   isImage?: boolean;
   parentId?: string; // ID of the parent folder
@@ -18,6 +19,7 @@ export interface AppConfig {
   playMode: 'sequential' | 'random-folder';
   selectedFolderIds: Set<string>; // IDs of checked folders
   expandedFolderIds: Set<string>; // IDs of expanded folders in tree
+  autoDeselectReadFolders: boolean; // whether to auto-uncheck after a folder is fully consumed
 }
 
 export interface SlideShowState {
@@ -28,4 +30,46 @@ export interface SlideShowState {
   playlist: FileNode[]; // The actual sequence to play
 }
 
+export interface ElectronBridge {
+  toggleFullscreen: () => Promise<boolean>;
+  setFullscreen: (value: boolean) => Promise<boolean>;
+  isFullscreen: () => Promise<boolean>;
+  onFullscreenChanged: (callback: (isFull: boolean) => void) => () => void;
+  pickDirectory: () => Promise<string | null>;
+  scanDirectoryPath: (dirPath: string) => Promise<PathFileNode | null>;
+  loadFolderTagsByPath: (dirPath: string) => Promise<TagMap>;
+  saveFolderTagsByPath: (dirPath: string, tags: TagMap) => Promise<boolean>;
+  saveAppState: (state: AppStateSnapshot) => Promise<boolean>;
+  loadAppState: () => Promise<AppStateSnapshot | null>;
+  getWindowBounds: () => Promise<{ x: number; y: number; width: number; height: number } | null>;
+  setWindowBounds: (bounds: { x: number; y: number; width: number; height: number }) => Promise<boolean>;
+}
+
+export interface AppStateSnapshot {
+  rootPaths: string[];
+  selectedFolderIds: string[];
+  expandedFolderIds: string[];
+  previewNodeId?: string;
+  slideshowIndex?: number;
+  autoDeselectReadFolders?: boolean;
+  autoPageSeconds?: number;
+  sidebarWidth?: number; // left-side sidebar width (pixels)
+  windowBounds?: { x: number; y: number; width: number; height: number }; // window position and size
+}
+
+export interface PathFileNode {
+  id: string;
+  name: string;
+  kind: 'file' | 'directory';
+  path: string;
+  parentId?: string;
+  children?: PathFileNode[];
+}
+
 export const SUPPORTED_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'avif', 'ico', 'svg']);
+
+declare global {
+  interface Window {
+    electron?: ElectronBridge;
+  }
+}
