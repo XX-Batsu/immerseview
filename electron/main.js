@@ -3,7 +3,7 @@ import { fileURLToPath } from 'url';
 import fs from 'fs';
 import { promises as fsPromises } from 'fs';
 import zlib from 'zlib';
-import { app, BrowserWindow, ipcMain, dialog } from 'electron';
+import { app, BrowserWindow, ipcMain, dialog, shell } from 'electron';
 import { scanDirectoryPath, loadFolderTagsByPath, saveFolderTagsByPath } from './nodeFileSystem.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -112,10 +112,10 @@ ipcMain.handle('load-app-state', async () => {
 
 ipcMain.handle('pick-directory', async () => {
   const result = await dialog.showOpenDialog({
-    properties: ['openDirectory']
+    properties: ['openDirectory', 'multiSelections']
   });
   if (result.canceled || result.filePaths.length === 0) return null;
-  return result.filePaths[0];
+  return result.filePaths;
 });
 
 ipcMain.handle('scan-directory-path', async (_event, dirPath) => {
@@ -164,6 +164,17 @@ ipcMain.handle('set-window-bounds', (_event, bounds) => {
     return true;
   } catch (e) {
     console.error('Failed to set window bounds', e);
+    return false;
+  }
+});
+
+ipcMain.handle('move-file-to-trash', async (_event, filePath) => {
+  try {
+    // use Electron's shell.trashItem to move the file to the trash
+    await shell.trashItem(filePath);
+    return true;
+  } catch (e) {
+    console.error('Failed to move file to trash', e);
     return false;
   }
 });

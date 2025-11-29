@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { FileNode, AppConfig, SlideShowState } from '../types';
 import { TreeNode } from './TreeNode';
+import { ContextMenu, MenuItem } from './ContextMenu';
 import { 
   Play, CheckSquare, FolderOpen, Shuffle, Repeat, File as FileIcon, 
   X, ChevronUp
@@ -64,6 +65,12 @@ interface BrowsingViewProps {
   onClearAllPaths: () => void;
   /** Collapse every expanded folder. */
   onCollapseAllFolders: () => void;
+  /** Remove a root node (directory). */
+  onRemoveRootNode?: (nodeId: string) => void;
+  /** Remove a node (from its parent). */
+  onRemoveNode?: (nodeId: string) => void;
+  /** Delete a file (move to trash). */
+  onDeleteFile?: (nodeId: string) => void;
 }
 
 /**
@@ -93,14 +100,78 @@ export const BrowsingView: React.FC<BrowsingViewProps> = ({
   onToggleSelect,
   onSelectNode,
   onFolderClick,
-      onPreviewMouse,
-      onDragStart,
-      onStartSlideshow,
-      onClearAllPaths,
-      onCollapseAllFolders
-    }) => {
+  onPreviewMouse,
+  onDragStart,
+  onStartSlideshow,
+  onClearAllPaths,
+  onCollapseAllFolders,
+  onRemoveRootNode,
+  onRemoveNode,
+  onDeleteFile
+}) => {
+  const [contextMenu, setContextMenu] = useState<{
+    items: MenuItem[];
+    position: { x: number; y: number };
+  } | null>(null);
+
+  /**
+   * Handle the context menu on a node.
+   */
+  const handleContextMenu = (node: FileNode, event: React.MouseEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+
+    const items: MenuItem[] = [];
+
+    if (node.kind === 'directory') {
+      // context menu for paths (directories)
+      // check whether it's a root node
+      const isRootNode = rootNodes.some(n => n.id === node.id);
+      
+      items.push({
+        label: '移除',
+        onClick: () => {
+          if (isRootNode && onRemoveRootNode) {
+            onRemoveRootNode(node.id);
+          } else if (!isRootNode && onRemoveNode) {
+            onRemoveNode(node.id);
+          }
+          setContextMenu(null);
+        }
+      });
+    } else if (node.kind === 'file') {
+      // context menu for image files
+      items.push({
+        label: '移除',
+        onClick: () => {
+          if (onRemoveNode) {
+            onRemoveNode(node.id);
+          }
+          setContextMenu(null);
+        }
+      });
+      
+      items.push({
+        label: '刪除檔案',
+        onClick: () => {
+          if (onDeleteFile) {
+            onDeleteFile(node.id);
+          }
+          setContextMenu(null);
+        }
+      });
+    }
+
+    if (items.length > 0) {
+      setContextMenu({
+        items,
+        position: { x: event.clientX, y: event.clientY }
+      });
+    }
+  };
+
   return (
-    <div className="flex h-screen bg-gray-950 text-gray-200 overflow-hidden">
+    <div className="flex h-screen bg-gray-950 text-gray-200 overflow-hidden" onClick={() => setContextMenu(null)}>
       
       {}
       <div 
@@ -170,6 +241,7 @@ export const BrowsingView: React.FC<BrowsingViewProps> = ({
                highlightedNodeId={highlightedNodeId}
                clickedNodeId={clickedNodeId}
                onFolderClick={onFolderClick}
+               onContextMenu={handleContextMenu}
                nodeRef={(node, element) => {
                  if (element) {
                    nodeElementMap.current.set(node.id, element);
@@ -308,6 +380,15 @@ export const BrowsingView: React.FC<BrowsingViewProps> = ({
           </div>
         )}
       </div>
+
+      {}
+      {contextMenu && (
+        <ContextMenu
+          items={contextMenu.items}
+          position={contextMenu.position}
+          onClose={() => setContextMenu(null)}
+        />
+      )}
     </div>
   );
 };

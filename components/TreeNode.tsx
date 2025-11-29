@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { FileNode, AppConfig } from '../types';
 import { smartTruncateName } from '../services/fileSystem';
 import { Folder, File as FileIcon, ChevronRight, ChevronDown, CheckSquare, Square } from 'lucide-react';
+import { ContextMenu, MenuItem } from './ContextMenu';
 
 /**
  * Props for TreeNode.
@@ -31,6 +32,8 @@ export type TreeNodeProps = {
   sidebarWidth?: number;
   /** Callback for folder clicks. */
   onFolderClick?: (node: FileNode) => void;
+  /** Callback to handle the context menu. */
+  onContextMenu?: (node: FileNode, event: React.MouseEvent) => void;
 };
 
 /**
@@ -49,7 +52,8 @@ export const TreeNode: React.FC<TreeNodeProps> = ({
   clickedNodeId,
   nodeRef,
   sidebarWidth = 320,
-  onFolderClick
+  onFolderClick,
+  onContextMenu
 }) => {
   const isExpanded = config.expandedFolderIds.has(node.id);
   const isSelected = config.selectedFolderIds.has(node.id);
@@ -87,6 +91,12 @@ export const TreeNode: React.FC<TreeNodeProps> = ({
         }`}
         style={{ paddingLeft: `${level * 16 + 12}px` }}
         onClick={() => onSelectNode(node)}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          if (onContextMenu) {
+            onContextMenu(node, e);
+          }
+        }}
       >
         <FileIcon size={14} className="mr-2 text-blue-400 shrink-0" />
         <span 
@@ -125,6 +135,12 @@ export const TreeNode: React.FC<TreeNodeProps> = ({
           // also expand/collapse the folder
           onToggleExpand(node.id);
         }}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          if (onContextMenu) {
+            onContextMenu(node, e);
+          }
+        }}
       >
         <button 
           onClick={handleSelect}
@@ -161,6 +177,7 @@ export const TreeNode: React.FC<TreeNodeProps> = ({
               nodeRef={nodeRef}
               sidebarWidth={sidebarWidth}
               onFolderClick={onFolderClick}
+              onContextMenu={onContextMenu}
             />
           ))}
         </div>

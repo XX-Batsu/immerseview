@@ -35,7 +35,7 @@ export interface ElectronBridge {
   setFullscreen: (value: boolean) => Promise<boolean>;
   isFullscreen: () => Promise<boolean>;
   onFullscreenChanged: (callback: (isFull: boolean) => void) => () => void;
-  pickDirectory: () => Promise<string | null>;
+  pickDirectory: () => Promise<string[] | null>;
   scanDirectoryPath: (dirPath: string) => Promise<PathFileNode | null>;
   loadFolderTagsByPath: (dirPath: string) => Promise<TagMap>;
   saveFolderTagsByPath: (dirPath: string, tags: TagMap) => Promise<boolean>;
@@ -43,6 +43,7 @@ export interface ElectronBridge {
   loadAppState: () => Promise<AppStateSnapshot | null>;
   getWindowBounds: () => Promise<{ x: number; y: number; width: number; height: number } | null>;
   setWindowBounds: (bounds: { x: number; y: number; width: number; height: number }) => Promise<boolean>;
+  moveFileToTrash: (filePath: string) => Promise<boolean>;
 }
 
 export interface AppStateSnapshot {
