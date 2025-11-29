@@ -1,6 +1,7 @@
-import React from 'react';
-import { FileNode, SlideShowState } from '../types';
+import React, { useMemo } from 'react';
+import { FileNode, SlideShowState, GlobalTagsData } from '../types';
 import { Play, ArrowLeft, ArrowRight, Maximize2, Minimize2, X, Tag as TagIcon } from 'lucide-react';
+import { findMatchingRepresentatives } from '../utils/tagEquivalence';
 
 /**
  * Props for SlideshowView.
@@ -22,8 +23,10 @@ interface SlideshowViewProps {
   tagInput: string;
   /** Set the content of the tag input. */
   setTagInput: React.Dispatch<React.SetStateAction<string>>;
-  /** Globally known tags (for autocomplete). */
+  /** Globally known tags (for autocomplete; canonical tags only). */
   knownTags: string[];
+  /** Complete tag data (including equivalence relations, for fuzzy search). */
+  tagsData?: GlobalTagsData | null;
   /** Whether fullscreen. */
   isFullscreen: boolean;
   /** Progress percentage. */
@@ -62,6 +65,7 @@ export const SlideshowView: React.FC<SlideshowViewProps> = ({
   tagInput,
   setTagInput,
   knownTags,
+  tagsData,
   isFullscreen,
   progress,
   countdown,
@@ -74,6 +78,22 @@ export const SlideshowView: React.FC<SlideshowViewProps> = ({
   onRemoveTagFromFolder,
   onResume
 }) => {
+  // filter autocomplete suggestions (supports fuzzy search)
+  const suggestions = useMemo(() => {
+    if (!tagInput.trim()) return [];
+    
+    // if full tag data is available, use fuzzy search
+    if (tagsData && tagsData.equivalenceGroups.length > 0) {
+      const matched = findMatchingRepresentatives(tagInput, tagsData.equivalenceGroups);
+      return matched.filter(t => !folderAllTags.includes(t));
+    }
+    
+    // otherwise use simple substring matching
+    return knownTags.filter(t => 
+      t.toLowerCase().includes(tagInput.toLowerCase()) &&
+      !folderAllTags.includes(t)
+    );
+  }, [tagInput, knownTags, tagsData, folderAllTags]);
   return (
     <div
       className="fixed inset-0 bg-black flex items-center justify-center z-50 overflow-hidden"
@@ -180,27 +200,23 @@ export const SlideshowView: React.FC<SlideshowViewProps> = ({
                   style={{ pointerEvents: 'auto' }}
                 />
                 {}
-                {tagInput && (
+                {tagInput && suggestions.length > 0 && (
                   <div className="absolute bottom-full left-0 w-full bg-gray-800 border border-gray-600 rounded mb-1 max-h-32 overflow-y-auto z-10">
-                    {knownTags
-                      .filter(t => t.toLowerCase().includes(tagInput.toLowerCase()))
-                      .map(t => (
-                        <div 
-                          key={t} 
-                          className={`px-2 py-1 hover:bg-blue-600 cursor-pointer text-sm ${
-                            folderAllTags.includes(t) ? 'opacity-60' : ''
-                          }`}
-                          onClick={() => onAddTag(t)}
-                          title={folderAllTags.includes(t) ? '此標籤已在當前路徑中' : ''}
-                        >
-                          {t}
-                        </div>
-                      ))}
-                    {knownTags.filter(t => t.toLowerCase().includes(tagInput.toLowerCase())).length === 0 && (
-                      <div className="px-2 py-1 text-sm text-gray-500">
-                        無匹配的標籤
+                    {suggestions.map(t => (
+                      <div 
+                        key={t} 
+                        className="px-2 py-1 hover:bg-blue-600 cursor-pointer text-sm"
+                        onClick={() => onAddTag(t)}
+                        title="點擊添加標籤"
+                      >
+                        {t}
                       </div>
-                    )}
+                    ))}
+                  </div>
+                )}
+                {tagInput && suggestions.length === 0 && (
+                  <div className="absolute bottom-full left-0 w-full bg-gray-800 border border-gray-600 rounded mb-1 px-2 py-1 text-sm text-gray-500 z-10">
+                    無匹配的標籤
                   </div>
                 )}
               </div>

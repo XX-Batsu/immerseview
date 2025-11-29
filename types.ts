@@ -14,6 +14,32 @@ export interface FolderTags {
   tags: string[];
 }
 
+/**
+ * Tag equivalence group.
+ * A set of equivalent tags treated as one unit.
+ */
+export interface TagEquivalenceGroup {
+  /** Canonical tag (for display). */
+  representative: string;
+  /** All equivalent tags (including the canonical tag). */
+  equivalents: string[];
+}
+
+/**
+ * Global tag-data structure.
+ * Supports equivalent-tag relations.
+ */
+export interface GlobalTagsData {
+  /** Version number. */
+  version: number;
+  /** Full tag list (flattened, for backward compatibility). */
+  tags: string[];
+  /** Equivalent-tag group. */
+  equivalenceGroups: TagEquivalenceGroup[];
+  /** Tag -> canonical-tag map (for quick lookup). */
+  tagToGroupMap: Record<string, string>;
+}
+
 export interface AppConfig {
   autoPageSeconds: number;
   playMode: 'sequential' | 'random-folder';
@@ -46,6 +72,8 @@ export interface ElectronBridge {
   moveFileToTrash: (filePath: string) => Promise<boolean>;
   loadGlobalTags: () => Promise<string[]>;
   saveGlobalTags: (tags: string[]) => Promise<boolean>;
+  loadGlobalTagsData: () => Promise<GlobalTagsData | null>;
+  saveGlobalTagsData: (data: GlobalTagsData) => Promise<boolean>;
 }
 
 export interface AppStateSnapshot {

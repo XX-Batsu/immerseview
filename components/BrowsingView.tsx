@@ -1,5 +1,5 @@
-import React, { useState, useCallback } from "react";
-import { FileNode, AppConfig, SlideShowState, FolderTags } from "../types";
+import React, { useState, useCallback, useMemo, useRef, useEffect } from "react";
+import { FileNode, AppConfig, SlideShowState, FolderTags, GlobalTagsData } from "../types";
 import { TreeNode } from "./TreeNode";
 import { ContextMenu, MenuItem } from "./ContextMenu";
 import { TagEditDialog } from "./TagEditDialog";
@@ -13,7 +13,9 @@ import {
   X,
   ChevronUp,
   Tag,
+  Search,
 } from "lucide-react";
+import { shouldShowNode, generateSearchSuggestions } from "../utils/searchUtils";
 
 /**
  * Props for BrowsingView.
@@ -83,8 +85,10 @@ interface BrowsingViewProps {
   onDeleteFile?: (nodeId: string) => void;
   /** Open the tag-manager window. */
   onOpenTagManager?: () => void;
-  /** Globally known tags (for autocomplete). */
+  /** Globally known tags (for autocomplete; canonical tags only). */
   knownTags: string[];
+  /** Complete tag data (including equivalence relations, for fuzzy search). */
+  tagsData?: GlobalTagsData | null;
   /** Folder-tag cache (new format). */
   folderTagsCache: Record<string, FolderTags>;
   /** Ensure tags are loaded. */
@@ -144,8 +148,9 @@ export const BrowsingView: React.FC<BrowsingViewProps> = ({
   onRemoveNode,
   onDeleteFile,
   onOpenTagManager,
-  knownTags,
-  folderTagsCache,
+        knownTags,
+        tagsData,
+        folderTagsCache,
   ensureFolderTags,
   onAddTagToFolder,
   onRemoveTagFromFolder,
@@ -154,6 +159,7 @@ export const BrowsingView: React.FC<BrowsingViewProps> = ({
   isRestoringState = false,
   isImporting = false,
 }) => {
+
   const [contextMenu, setContextMenu] = useState<{
     items: MenuItem[];
     position: { x: number; y: number };
@@ -178,6 +184,12 @@ export const BrowsingView: React.FC<BrowsingViewProps> = ({
   // track whether drag-select should begin
   const dragStartTimeoutRef = React.useRef<NodeJS.Timeout | null>(null);
   const dragStartPosRef = React.useRef<{ x: number; y: number } | null>(null);
+
+  // search-related state
+  const [searchQuery, setSearchQuery] = useState("");
+  const [showSuggestions, setShowSuggestions] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const suggestionsRef = useRef<HTMLDivElement>(null);
 
   /**
    * Get the node under the cursor.
@@ -364,6 +376,152 @@ export const BrowsingView: React.FC<BrowsingViewProps> = ({
   }, []);
 
   /**
+   * Compute node visibility (based on the search query).
+   */
+  const nodeVisibilityMap = useMemo(() => {
+    const visibilityMap = new Map<string, boolean>();
+    
+    if (!searchQuery.trim()) {
+      // if there's no search query, every node is visible
+      return visibilityMap;
+    }
+
+    const checkNode = (node: FileNode): boolean => {
+      // directory node: check itself and its children
+      if (node.kind === 'directory') {
+        const isVisible = shouldShowNode(node, searchQuery, folderTagsCache, tagsData);
+        visibilityMap.set(node.id, isVisible);
+        
+        // recursively check children
+        if (node.children) {
+          let hasVisibleChild = false;
+          for (const child of node.children) {
+            if (child.kind === 'directory') {
+              if (checkNode(child)) {
+                hasVisibleChild = true;
+              }
+            }
+            // file-node visibility is decided by its parent; nothing to do here
+          }
+          // if any child is visible, the parent should be visible too
+          if (hasVisibleChild && !isVisible) {
+            visibilityMap.set(node.id, true);
+            return true;
+          }
+        }
+        
+        return isVisible;
+      }
+      
+      // file nodes shouldn't reach here (they should be handled at the parent)
+      return false;
+    };
+
+    // check every root node
+    rootNodes.forEach(node => checkNode(node));
+
+    return visibilityMap;
+  }, [searchQuery, rootNodes, folderTagsCache, tagsData]);
+
+  /**
+   * Get whether a node is visible.
+   */
+  const getNodeVisibility = useCallback((node: FileNode): boolean => {
+    if (!searchQuery.trim()) {
+      return true;
+    }
+    // file node: visible if its parent is visible
+    if (node.kind === 'file') {
+      // check whether the parent is visible
+      if (node.parentId) {
+        const parentVisible = nodeVisibilityMap.get(node.parentId) ?? false;
+        return parentVisible;
+      }
+      // no parent — visible by default (should not happen, but safe)
+      return true;
+    }
+    // directory node: look it up directly in the map
+    return nodeVisibilityMap.get(node.id) ?? false;
+  }, [searchQuery, nodeVisibilityMap]);
+
+  /**
+   * Generate autocomplete suggestions.
+   */
+  const searchSuggestions = useMemo(() => {
+    if (!searchQuery.trim() || !showSuggestions) {
+      return [];
+    }
+    return generateSearchSuggestions(
+      searchQuery,
+      rootNodes,
+      folderTagsCache,
+      tagsData,
+      10
+    );
+  }, [searchQuery, rootNodes, folderTagsCache, tagsData, showSuggestions]);
+
+  /**
+   * Handle search-input changes.
+   */
+  const handleSearchChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
+    setSearchQuery(e.target.value);
+    setShowSuggestions(true);
+  }, []);
+
+  /**
+   * Handle focus on the search input.
+   */
+  const handleSearchFocus = useCallback(() => {
+    if (searchQuery.trim()) {
+      setShowSuggestions(true);
+    }
+  }, [searchQuery]);
+
+  /**
+   * Handle selecting a suggestion.
+   */
+  const handleSelectSuggestion = useCallback((suggestion: string) => {
+    setSearchQuery(suggestion);
+    setShowSuggestions(false);
+    searchInputRef.current?.focus();
+  }, []);
+
+  /**
+   * Handle keyboard events on the search input.
+   */
+  const handleSearchKeyDown = useCallback((e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Escape') {
+      setShowSuggestions(false);
+      searchInputRef.current?.blur();
+    } else if (e.key === 'Enter' && searchSuggestions.length > 0) {
+      handleSelectSuggestion(searchSuggestions[0]);
+    }
+  }, [searchSuggestions, handleSelectSuggestion]);
+
+  /**
+   * Close the suggestion list on outside clicks.
+   */
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (
+        suggestionsRef.current &&
+        !suggestionsRef.current.contains(event.target as Node) &&
+        searchInputRef.current &&
+        !searchInputRef.current.contains(event.target as Node)
+      ) {
+        setShowSuggestions(false);
+      }
+    };
+
+    if (showSuggestions) {
+      document.addEventListener('mousedown', handleClickOutside);
+      return () => {
+        document.removeEventListener('mousedown', handleClickOutside);
+      };
+    }
+  }, [showSuggestions]);
+
+  /**
    * Handle the context menu on a node.
    */
   const handleContextMenu = async (node: FileNode, event: React.MouseEvent) => {
@@ -516,6 +674,57 @@ export const BrowsingView: React.FC<BrowsingViewProps> = ({
           <h1 className="text-xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-blue-400 to-purple-400 mb-4">
             ImmerseView Pro
           </h1>
+          
+          {}
+          <div className="relative mb-2">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={18} />
+            <input
+              ref={searchInputRef}
+              type="text"
+              value={searchQuery}
+              onChange={handleSearchChange}
+              onFocus={handleSearchFocus}
+              onKeyDown={handleSearchKeyDown}
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={(e) => e.stopPropagation()}
+              placeholder="搜索目錄名或標籤..."
+              className="w-full bg-gray-800 border border-gray-700 rounded px-10 py-2 text-sm text-gray-200 placeholder-gray-500 focus:border-blue-500 focus:outline-none"
+            />
+            {searchQuery && (
+              <button
+                onClick={() => {
+                  setSearchQuery("");
+                  setShowSuggestions(false);
+                  searchInputRef.current?.focus();
+                }}
+                onMouseDown={(e) => e.stopPropagation()}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-200 transition-colors p-1 rounded hover:bg-gray-700"
+                title="清除搜索"
+              >
+                <X size={16} />
+              </button>
+            )}
+            
+            {}
+            {showSuggestions && searchSuggestions.length > 0 && (
+              <div
+                ref={suggestionsRef}
+                className="absolute z-50 w-full mt-1 bg-gray-800 border border-gray-700 rounded shadow-lg max-h-60 overflow-y-auto"
+                onMouseDown={(e) => e.stopPropagation()}
+              >
+                {searchSuggestions.map((suggestion, index) => (
+                  <div
+                    key={index}
+                    onClick={() => handleSelectSuggestion(suggestion)}
+                    className="px-3 py-2 text-sm text-gray-200 hover:bg-gray-700 cursor-pointer transition-colors"
+                  >
+                    {suggestion}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
           <div className="flex flex-col gap-2 mb-2">
             <div className="flex gap-2">
               <button
@@ -577,31 +786,36 @@ export const BrowsingView: React.FC<BrowsingViewProps> = ({
               </div>
             </div>
           )}
-          {rootNodes.map((node) => (
-            <TreeNode
-              key={node.id}
-              node={node}
-              config={config}
-              onToggleExpand={onToggleExpand}
-              onToggleSelect={onToggleSelect}
-              onSelectNode={onSelectNode}
-              searchTags={{}}
-              highlightedNodeId={highlightedNodeId}
-              clickedNodeId={clickedNodeId}
-              onFolderClick={onFolderClick}
-              onContextMenu={handleContextMenu}
-              nodeRef={(node, element) => {
-                if (element) {
-                  nodeElementMap.current.set(node.id, element);
-                } else {
-                  nodeElementMap.current.delete(node.id);
-                }
-              }}
-              sidebarWidth={sidebarWidth}
-              isDragSelected={false}
-              hasDragged={hasDragged}
-            />
-          ))}
+          {rootNodes.map((node) => {
+            const isVisible = getNodeVisibility(node);
+            return (
+              <TreeNode
+                key={node.id}
+                node={node}
+                config={config}
+                onToggleExpand={onToggleExpand}
+                onToggleSelect={onToggleSelect}
+                onSelectNode={onSelectNode}
+                searchTags={{}}
+                highlightedNodeId={highlightedNodeId}
+                clickedNodeId={clickedNodeId}
+                onFolderClick={onFolderClick}
+                onContextMenu={handleContextMenu}
+                nodeRef={(node, element) => {
+                  if (element) {
+                    nodeElementMap.current.set(node.id, element);
+                  } else {
+                    nodeElementMap.current.delete(node.id);
+                  }
+                }}
+                sidebarWidth={sidebarWidth}
+                isDragSelected={false}
+                hasDragged={hasDragged}
+                isVisible={isVisible}
+                getChildVisibility={getNodeVisibility}
+              />
+            );
+          })}
           {rootNodes.length === 0 && (
             <div className="text-center text-gray-600 mt-10 p-4">
               Import folders to begin.
@@ -830,6 +1044,7 @@ export const BrowsingView: React.FC<BrowsingViewProps> = ({
           mode={tagEditDialog.mode}
           initialTag={tagEditDialog.initialTag}
           knownTags={knownTags}
+          tagsData={tagsData}
           existingTags={
             tagEditDialog.targetNodeId
               ? folderTagsCache[tagEditDialog.targetNodeId]?.tags || []

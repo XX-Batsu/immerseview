@@ -1,5 +1,7 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { X } from 'lucide-react';
+import { GlobalTagsData } from '../types';
+import { findMatchingRepresentatives } from '../utils/tagEquivalence';
 
 /**
  * Props for TagEditDialog.
@@ -15,8 +17,10 @@ interface TagEditDialogProps {
   mode: 'add' | 'edit';
   /** Initial tag name (used in edit mode). */
   initialTag?: string;
-  /** Globally known tags (for autocomplete). */
+  /** Globally known tags (for autocomplete; canonical tags only). */
   knownTags: string[];
+  /** Complete tag data (including equivalence relations, for fuzzy search). */
+  tagsData?: GlobalTagsData | null;
   /** Tags already present on the current path (used to show existing tags). */
   existingTags?: string[];
 }
@@ -32,6 +36,7 @@ export const TagEditDialog: React.FC<TagEditDialogProps> = ({
   mode,
   initialTag = '',
   knownTags,
+  tagsData,
   existingTags = []
 }) => {
   const [tagInput, setTagInput] = useState('');
@@ -98,12 +103,26 @@ export const TagEditDialog: React.FC<TagEditDialogProps> = ({
     }
   };
 
-  // filter autocomplete suggestions
-  const suggestions = knownTags.filter(t => 
-    t.toLowerCase().includes(tagInput.toLowerCase()) &&
-    t !== tagInput.trim() &&
-    !existingTags.includes(t)
-  );
+  // filter autocomplete suggestions (supports fuzzy search)
+  const suggestions = useMemo(() => {
+    if (!tagInput.trim()) return [];
+    
+    // if full tag data is available, use fuzzy search
+    if (tagsData && tagsData.equivalenceGroups.length > 0) {
+      const matched = findMatchingRepresentatives(tagInput, tagsData.equivalenceGroups);
+      return matched.filter(t => 
+        t !== tagInput.trim() &&
+        !existingTags.includes(t)
+      );
+    }
+    
+    // otherwise use simple substring matching
+    return knownTags.filter(t => 
+      t.toLowerCase().includes(tagInput.toLowerCase()) &&
+      t !== tagInput.trim() &&
+      !existingTags.includes(t)
+    );
+  }, [tagInput, knownTags, tagsData, existingTags]);
 
   if (!isOpen) {
     return null;

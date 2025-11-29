@@ -192,20 +192,103 @@ ipcMain.handle('load-global-tags', async () => {
     const compressed = await fsPromises.readFile(filePath);
     const raw = zlib.inflateSync(compressed);
     const parsed = JSON.parse(raw.toString('utf-8'));
-    return parsed?.tags ?? [];
+    
+    // backward compatibility: if it's the legacy format (just a tags array), return it
+    if (parsed?.tags && Array.isArray(parsed.tags) && !parsed.equivalenceGroups) {
+      return parsed.tags;
+    }
+    
+    // new format: return the list of canonical tags
+    if (parsed?.equivalenceGroups && Array.isArray(parsed.equivalenceGroups)) {
+      return parsed.equivalenceGroups.map(group => group.representative);
+    }
+    
+    return [];
   } catch {
     return [];
   }
 });
 
+ipcMain.handle('load-global-tags-data', async () => {
+  try {
+    const filePath = getGlobalTagsFilePath();
+    await fsPromises.access(filePath, fs.constants.R_OK);
+    const compressed = await fsPromises.readFile(filePath);
+    const raw = zlib.inflateSync(compressed);
+    const parsed = JSON.parse(raw.toString('utf-8'));
+    
+    // if it's the legacy format, migrate to the new format
+    if (parsed?.tags && Array.isArray(parsed.tags) && !parsed.equivalenceGroups) {
+      // each tag forms its own group
+      const equivalenceGroups = parsed.tags.map(tag => ({
+        representative: tag,
+        equivalents: [tag]
+      }));
+      const tagToGroupMap = {};
+      parsed.tags.forEach(tag => {
+        tagToGroupMap[tag] = tag;
+      });
+      return {
+        version: 2,
+        tags: [...parsed.tags],
+        equivalenceGroups,
+        tagToGroupMap
+      };
+    }
+    
+    // new format
+    if (parsed?.version === 2 && parsed?.equivalenceGroups) {
+      return parsed;
+    }
+    
+    return null;
+  } catch {
+    return null;
+  }
+});
+
 ipcMain.handle('save-global-tags', async (_event, tags) => {
   try {
-    const payload = JSON.stringify({ version: 1, tags });
-    const compressed = zlib.deflateSync(payload);
-    await fsPromises.writeFile(getGlobalTagsFilePath(), compressed);
-    return true;
+    // backward compatibility: if a string[] is passed in, convert it to the new format
+    if (Array.isArray(tags)) {
+      // each tag forms its own group
+      const equivalenceGroups = tags.map(tag => ({
+        representative: tag,
+        equivalents: [tag]
+      }));
+      const tagToGroupMap = {};
+      tags.forEach(tag => {
+        tagToGroupMap[tag] = tag;
+      });
+      const data = {
+        version: 2,
+        tags: [...tags],
+        equivalenceGroups,
+        tagToGroupMap
+      };
+      const payload = JSON.stringify(data);
+      const compressed = zlib.deflateSync(payload);
+      await fsPromises.writeFile(getGlobalTagsFilePath(), compressed);
+      return true;
+    }
+    return false;
   } catch (e) {
     console.error('Failed to save global tags', e);
+    return false;
+  }
+});
+
+ipcMain.handle('save-global-tags-data', async (_event, data) => {
+  try {
+    if (data && data.version === 2 && data.equivalenceGroups) {
+      const payload = JSON.stringify(data);
+      const compressed = zlib.deflateSync(payload);
+      await fsPromises.writeFile(getGlobalTagsFilePath(), compressed);
+      return true;
+    }
+    return false;
+  } catch (e) {
+    console.error('Failed to save global tags data', e);
     return false;
   }
 });

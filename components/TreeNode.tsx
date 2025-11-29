@@ -38,6 +38,10 @@ export type TreeNodeProps = {
   isDragSelected?: boolean;
   /** Whether a drag occurred (used to suppress the click event). */
   hasDragged?: boolean;
+  /** Whether the node is visible (used for search filtering). */
+  isVisible?: boolean;
+  /** Function to get child-node visibility (used for recursive filtering). */
+  getChildVisibility?: (node: FileNode) => boolean;
 };
 
 /**
@@ -59,7 +63,9 @@ export const TreeNode: React.FC<TreeNodeProps> = ({
   onFolderClick,
   onContextMenu,
   isDragSelected = false,
-  hasDragged = false
+  hasDragged = false,
+  isVisible = true,
+  getChildVisibility
 }) => {
   const isExpanded = config.expandedFolderIds.has(node.id);
   const isSelected = config.selectedFolderIds.has(node.id);
@@ -126,6 +132,11 @@ export const TreeNode: React.FC<TreeNodeProps> = ({
     document.addEventListener('mousemove', handleMove);
     document.addEventListener('mouseup', handleUp);
   };
+
+  // if the node is not visible, skip rendering
+  if (!isVisible) {
+    return null;
+  }
 
   // if it's a file node, render the file item
   if (node.kind === 'file') {
@@ -230,26 +241,31 @@ export const TreeNode: React.FC<TreeNodeProps> = ({
       </div>
       {isExpanded && node.children && (
         <div>
-          {node.children.map(child => (
-            <TreeNode 
-              key={child.id} 
-              node={child} 
-              level={level + 1} 
-              config={config} 
-              onToggleExpand={onToggleExpand} 
-              onToggleSelect={onToggleSelect}
-              onSelectNode={onSelectNode}
-              searchTags={searchTags}
-              highlightedNodeId={highlightedNodeId}
-              clickedNodeId={clickedNodeId}
-              nodeRef={nodeRef}
-              sidebarWidth={sidebarWidth}
-              onFolderClick={onFolderClick}
-              onContextMenu={onContextMenu}
-              isDragSelected={isDragSelected}
-              hasDragged={hasDragged}
-            />
-          ))}
+          {node.children.map(child => {
+            const childVisible = getChildVisibility ? getChildVisibility(child) : true;
+            return (
+              <TreeNode 
+                key={child.id} 
+                node={child} 
+                level={level + 1} 
+                config={config} 
+                onToggleExpand={onToggleExpand} 
+                onToggleSelect={onToggleSelect}
+                onSelectNode={onSelectNode}
+                searchTags={searchTags}
+                highlightedNodeId={highlightedNodeId}
+                clickedNodeId={clickedNodeId}
+                nodeRef={nodeRef}
+                sidebarWidth={sidebarWidth}
+                onFolderClick={onFolderClick}
+                onContextMenu={onContextMenu}
+                isDragSelected={isDragSelected}
+                hasDragged={hasDragged}
+                isVisible={childVisible}
+                getChildVisibility={getChildVisibility}
+              />
+            );
+          })}
         </div>
       )}
     </div>
