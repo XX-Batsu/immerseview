@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import { FileNode, AppConfig } from '../types';
 import { smartTruncateName } from '../services/fileSystem';
 import { Folder, File as FileIcon, ChevronRight, ChevronDown, CheckSquare, Square } from 'lucide-react';
@@ -34,6 +34,10 @@ export type TreeNodeProps = {
   onFolderClick?: (node: FileNode) => void;
   /** Callback to handle the context menu. */
   onContextMenu?: (node: FileNode, event: React.MouseEvent) => void;
+  /** Whether within the drag-select range. */
+  isDragSelected?: boolean;
+  /** Whether a drag occurred (used to suppress the click event). */
+  hasDragged?: boolean;
 };
 
 /**
@@ -53,12 +57,18 @@ export const TreeNode: React.FC<TreeNodeProps> = ({
   nodeRef,
   sidebarWidth = 320,
   onFolderClick,
-  onContextMenu
+  onContextMenu,
+  isDragSelected = false,
+  hasDragged = false
 }) => {
   const isExpanded = config.expandedFolderIds.has(node.id);
   const isSelected = config.selectedFolderIds.has(node.id);
   const isHighlighted = highlightedNodeId === node.id;
   const isClicked = clickedNodeId === node.id;
+  
+  // track whether a drag occurred (local detection)
+  const localHasDraggedRef = useRef(false);
+  const mouseDownPosRef = useRef<{ x: number; y: number } | null>(null);
   
   /**
    * Ref callback for a node element.
@@ -79,18 +89,67 @@ export const TreeNode: React.FC<TreeNodeProps> = ({
     onToggleSelect(node.id, !isSelected);
   };
 
+  /**
+   * Mouse-down handler.
+   * Records the position but does not stop propagation, so the container can also handle drag-select.
+   */
+  const handleMouseDown = (e: React.MouseEvent) => {
+    // if the click was on a button, skip
+    const target = e.target as HTMLElement;
+    if (target.closest('button')) {
+      return;
+    }
+    mouseDownPosRef.current = { x: e.clientX, y: e.clientY };
+    localHasDraggedRef.current = false;
+    
+    // listen for global mouse-move events to detect a drag
+    const handleMove = (moveEvent: MouseEvent) => {
+      if (mouseDownPosRef.current) {
+        const dx = Math.abs(moveEvent.clientX - mouseDownPosRef.current.x);
+        const dy = Math.abs(moveEvent.clientY - mouseDownPosRef.current.y);
+        if (dx > 5 || dy > 5) {
+          localHasDraggedRef.current = true;
+        }
+      }
+    };
+
+    const handleUp = () => {
+      document.removeEventListener('mousemove', handleMove);
+      document.removeEventListener('mouseup', handleUp);
+      // delay the reset so the click event can inspect it
+      setTimeout(() => {
+        mouseDownPosRef.current = null;
+        localHasDraggedRef.current = false;
+      }, 100);
+    };
+
+    document.addEventListener('mousemove', handleMove);
+    document.addEventListener('mouseup', handleUp);
+  };
+
   // if it's a file node, render the file item
   if (node.kind === 'file') {
     return (
       <div 
         ref={setNodeRef}
-        className={`flex items-center py-1.5 px-2 hover:bg-gray-800 cursor-pointer text-sm text-gray-300 transition-colors rounded ${
+        className={`tree-node-item flex items-center py-1.5 px-2 hover:bg-gray-800 cursor-pointer text-sm text-gray-300 transition-colors rounded ${
           isHighlighted ? 'bg-blue-900/50 border-l-2 border-blue-400' : ''
         } ${
           isClicked ? 'bg-purple-900/50 border-l-2 border-purple-400' : ''
+        } ${
+          isDragSelected ? 'bg-blue-600/30 border-l-2 border-blue-500' : ''
         }`}
         style={{ paddingLeft: `${level * 16 + 12}px` }}
-        onClick={() => onSelectNode(node)}
+        onMouseDown={handleMouseDown}
+        onClick={(e) => {
+          // if a drag occurred, don't trigger the click event
+          if (hasDragged || localHasDraggedRef.current) {
+            e.preventDefault();
+            e.stopPropagation();
+            return;
+          }
+          onSelectNode(node);
+        }}
         onContextMenu={(e) => {
           e.preventDefault();
           if (onContextMenu) {
@@ -115,13 +174,22 @@ export const TreeNode: React.FC<TreeNodeProps> = ({
     <div>
       <div 
         ref={setNodeRef}
-        className={`flex items-center py-1.5 px-2 hover:bg-gray-800 cursor-pointer text-sm font-medium text-gray-200 select-none transition-colors rounded ${
+        className={`tree-node-item flex items-center py-1.5 px-2 hover:bg-gray-800 cursor-pointer text-sm font-medium text-gray-200 select-none transition-colors rounded ${
           isHighlighted ? 'bg-blue-900/50 border-l-2 border-blue-400' : ''
         } ${
           isClicked ? 'bg-purple-900/50 border-l-2 border-purple-400' : ''
+        } ${
+          isDragSelected ? 'bg-blue-600/30 border-l-2 border-blue-500' : ''
         }`}
         style={{ paddingLeft: `${level * 16}px` }}
+        onMouseDown={handleMouseDown}
         onClick={(e) => {
+          // if a drag occurred, don't trigger the click event
+          if (hasDragged || localHasDraggedRef.current) {
+            e.preventDefault();
+            e.stopPropagation();
+            return;
+          }
           // if the click is on the select button or the expand/collapse icon, skip the folder-click handler
           const target = e.target as HTMLElement;
           if (target.closest('button') || target.closest('.mr-1')) {
@@ -178,6 +246,8 @@ export const TreeNode: React.FC<TreeNodeProps> = ({
               sidebarWidth={sidebarWidth}
               onFolderClick={onFolderClick}
               onContextMenu={onContextMenu}
+              isDragSelected={isDragSelected}
+              hasDragged={hasDragged}
             />
           ))}
         </div>

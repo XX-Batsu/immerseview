@@ -115,7 +115,9 @@ export const SlideshowView: React.FC<SlideshowViewProps> = ({
       {slideshow.isPaused && (
         <div
           className="absolute inset-x-0 bottom-0 bg-gray-900/90 text-white p-3 backdrop-blur-sm border-t border-gray-700"
+          style={{ pointerEvents: 'auto' }}
           onMouseDown={(event) => event.stopPropagation()}
+          onClick={(event) => event.stopPropagation()}
         >
           <div className="max-w-4xl mx-auto flex flex-col gap-2">
             
@@ -154,10 +156,28 @@ export const SlideshowView: React.FC<SlideshowViewProps> = ({
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' && tagInput.trim()) {
                       onAddTag(tagInput.trim());
+                    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+                      // stop arrow-key events from bubbling
+                      e.stopPropagation();
+                    }
+                  }}
+                  onMouseDown={(e) => {
+                    e.stopPropagation();
+                    // ensure the input can gain focus
+                    if (e.target instanceof HTMLInputElement && document.activeElement !== e.target) {
+                      e.target.focus();
+                    }
+                  }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    // ensure the input can gain focus
+                    if (e.target instanceof HTMLInputElement && document.activeElement !== e.target) {
+                      e.target.focus();
                     }
                   }}
                   placeholder="+ 新增標籤"
                   className="bg-gray-800 border border-gray-600 rounded px-2 py-1 text-sm focus:outline-none focus:border-blue-500 w-28 focus:w-36 transition-all"
+                  style={{ pointerEvents: 'auto' }}
                 />
                 {}
                 {tagInput && (

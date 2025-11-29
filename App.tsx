@@ -126,6 +126,8 @@ export default function App() {
   const nodeElementMap = useRef<Map<string, HTMLDivElement>>(new Map());
   /** Whether the previous session's state is being restored. */
   const [isRestoringState, setIsRestoringState] = useState(false);
+  /** Whether a directory import is in progress. */
+  const [isImporting, setIsImporting] = useState(false);
 
   // ========== Utility functions ==========
 
@@ -555,13 +557,17 @@ export default function App() {
    */
   const handleImport = async () => {
     try {
+      setIsImporting(true);
       if (
         window.electron?.pickDirectory &&
         window.electron?.scanDirectoryPath
       ) {
         // Electron environment: multi-select is supported
         const dirPaths = await window.electron.pickDirectory();
-        if (!dirPaths || dirPaths.length === 0) return;
+        if (!dirPaths || dirPaths.length === 0) {
+          setIsImporting(false);
+          return;
+        }
 
         // iterate and import every selected path
         for (const dirPath of dirPaths) {
@@ -594,6 +600,8 @@ export default function App() {
       }
     } catch (e) {
       console.log("User cancelled or error", e);
+    } finally {
+      setIsImporting(false);
     }
   };
 
@@ -1373,6 +1381,19 @@ export default function App() {
       if (slideshow.isActive) {
         // keyboard controls during playback
         if (slideshow.isPaused) {
+          // check whether the focus is in an input (the tag input in the pause UI)
+          const isInInput = target instanceof Element && 
+            (target.tagName === 'INPUT' || target.closest('input'));
+          
+          // when focused on an input, only handle ESC (to exit slideshow)
+          if (isInInput) {
+            if (e.key === "Escape") {
+              e.preventDefault();
+              stopSlideshow();
+            }
+            return;
+          }
+          
           // while paused, only allow Space (resume) and ESC (exit)
           switch (e.key) {
             case " ":
@@ -2039,6 +2060,7 @@ export default function App() {
         highlightedNodeId={highlightedNodeId}
         clickedNodeId={clickedNodeId}
         nodeElementMap={nodeElementMap}
+        nodeMap={nodeMap}
         onImport={handleImport}
         onToggleSelectAll={toggleSelectAll}
         onToggleExpand={(id) =>
@@ -2069,6 +2091,7 @@ export default function App() {
         onEditTagInFolder={editTagInFolder}
         onBatchAddTag={batchAddTag}
         isRestoringState={isRestoringState}
+        isImporting={isImporting}
       />
       <TagManagerView
         isOpen={isTagManagerOpen}

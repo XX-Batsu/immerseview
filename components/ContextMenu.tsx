@@ -98,16 +98,16 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
 
     // delay attaching the event listener to avoid firing immediately
     const timeout = setTimeout(() => {
-      document.addEventListener("mousedown", handleClickOutside);
-      document.addEventListener("contextmenu", handleClickOutside);
-      document.addEventListener("keydown", handleEscape);
+      document.addEventListener("mousedown", handleClickOutside, true);
+      document.addEventListener("contextmenu", handleClickOutside, true);
+      document.addEventListener("keydown", handleEscape, true);
     }, 0);
 
     return () => {
       clearTimeout(timeout);
-      document.removeEventListener("mousedown", handleClickOutside);
-      document.removeEventListener("contextmenu", handleClickOutside);
-      document.removeEventListener("keydown", handleEscape);
+      document.removeEventListener("mousedown", handleClickOutside, true);
+      document.removeEventListener("contextmenu", handleClickOutside, true);
+      document.removeEventListener("keydown", handleEscape, true);
     };
   }, [onClose]);
 
@@ -155,26 +155,26 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   };
 
   // handle mouse-enter on a submenu (clear the timer to keep hover state)
-  const handleSubmenuEnter = () => {
-    if (leaveTimerRef.current) {
-      clearTimeout(leaveTimerRef.current);
-      leaveTimerRef.current = null;
-    }
-  };
+        const handleSubmenuEnter = () => {
+          if (leaveTimerRef.current) {
+            clearTimeout(leaveTimerRef.current);
+            leaveTimerRef.current = null;
+          }
+        };
 
   // handle mouse-leave on a submenu (defer clearing hover state)
-  const handleSubmenuLeave = () => {
-    if (leaveTimerRef.current) {
-      clearTimeout(leaveTimerRef.current);
-      leaveTimerRef.current = null;
-    }
+        const handleSubmenuLeave = () => {
+          if (leaveTimerRef.current) {
+            clearTimeout(leaveTimerRef.current);
+            leaveTimerRef.current = null;
+          }
 
-    leaveTimerRef.current = setTimeout(() => {
-      setHoveredIndex(null);
-      setSubmenuPosition(null);
-      leaveTimerRef.current = null;
-    }, 300);
-  };
+          leaveTimerRef.current = setTimeout(() => {
+            setHoveredIndex(null);
+            setSubmenuPosition(null);
+            leaveTimerRef.current = null;
+          }, 300);
+        };
 
   // clean up the timer when the component unmounts
   useEffect(() => {

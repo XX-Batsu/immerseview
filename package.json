@@ -19,7 +19,9 @@
     "build": "vite build",
     "preview": "vite preview",
     "generate-icon": "node build/generate-icon.cjs",
-    "package:win": "npm run generate-icon && cross-env NODE_ENV=production npm run build && electron-builder --win --x64"
+    "clean:dist": "rm -rf dist-electron || echo 'Clean failed. Please manually delete the dist-electron directory on Windows.'",
+    "package:win": "npm run generate-icon && cross-env NODE_ENV=production npm run build && electron-builder --win --x64",
+    "package:win:clean": "npm run clean:dist && npm run package:win"
   },
   "dependencies": {
     "lucide-react": "^0.555.0",

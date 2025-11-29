@@ -218,17 +218,25 @@ export const TagManagerView: React.FC<TagManagerViewProps> = ({
   return (
     <div
       className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center"
-      style={{ zIndex: 2000 }}
+      style={{ zIndex: 2000, pointerEvents: 'auto' }}
       data-dialog="tag-manager"
       onClick={(e) => {
         if (e.target === e.currentTarget) {
           onClose();
         }
       }}
+      onMouseDown={(e) => {
+        // if the click is on the backdrop, stop propagation
+        if (e.target === e.currentTarget) {
+          e.stopPropagation();
+        }
+      }}
     >
       <div
         className="bg-gray-900 border border-gray-800 rounded-lg shadow-2xl w-full max-w-2xl max-h-[80vh] flex flex-col"
+        style={{ pointerEvents: 'auto' }}
         onClick={(e) => e.stopPropagation()}
+        onMouseDown={(e) => e.stopPropagation()}
       >
         {}
         <div className="flex items-center justify-between p-4 border-b border-gray-800">
@@ -251,6 +259,13 @@ export const TagManagerView: React.FC<TagManagerViewProps> = ({
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
+              onMouseDown={(e) => {
+                e.stopPropagation();
+              }}
+              onClick={(e) => {
+                e.stopPropagation();
+                (e.target as HTMLInputElement).focus();
+              }}
               placeholder="搜尋標籤..."
               className="w-full bg-gray-800 border border-gray-700 rounded px-10 py-2 text-gray-200 placeholder-gray-500 focus:border-blue-500 focus:outline-none"
             />
@@ -267,6 +282,13 @@ export const TagManagerView: React.FC<TagManagerViewProps> = ({
                 if (error) setError(null);
               }}
               onKeyPress={handleKeyPress}
+              onMouseDown={(e) => {
+                e.stopPropagation();
+              }}
+              onClick={(e) => {
+                e.stopPropagation();
+                (e.target as HTMLInputElement).focus();
+              }}
               placeholder="輸入新標籤..."
               maxLength={50}
               className="flex-1 bg-gray-800 border border-gray-700 rounded px-3 py-2 text-gray-200 placeholder-gray-500 focus:border-blue-500 focus:outline-none"

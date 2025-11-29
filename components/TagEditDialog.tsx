@@ -48,9 +48,9 @@ export const TagEditDialog: React.FC<TagEditDialogProps> = ({
           inputRef.current.select();
           // if the first focus attempt fails, try again
           if (document.activeElement !== inputRef.current) {
-            setTimeout(() => {
-              inputRef.current?.focus();
-              inputRef.current?.select();
+      setTimeout(() => {
+        inputRef.current?.focus();
+        inputRef.current?.select();
             }, 50);
           }
         }
@@ -112,17 +112,25 @@ export const TagEditDialog: React.FC<TagEditDialogProps> = ({
   return (
     <div
       className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center"
-      style={{ zIndex: 2000 }}
+      style={{ zIndex: 2000, pointerEvents: 'auto' }}
       data-dialog="tag-edit"
       onClick={(e) => {
         if (e.target === e.currentTarget) {
           onClose();
         }
       }}
+      onMouseDown={(e) => {
+        // if the click is on the backdrop, stop propagation
+        if (e.target === e.currentTarget) {
+          e.stopPropagation();
+        }
+      }}
     >
       <div
         className="bg-gray-900 border border-gray-800 rounded-lg shadow-2xl w-full max-w-md p-6"
+        style={{ pointerEvents: 'auto' }}
         onClick={(e) => e.stopPropagation()}
+        onMouseDown={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
           // stop propagation of all keyboard events to avoid triggering the parent's keyboard handler
           if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown') {
@@ -151,6 +159,20 @@ export const TagEditDialog: React.FC<TagEditDialogProps> = ({
               value={tagInput}
               onChange={(e) => setTagInput(e.target.value)}
               onKeyDown={handleKeyDown}
+              onMouseDown={(e) => {
+                e.stopPropagation();
+                // ensure the input can gain focus
+                if (inputRef.current && document.activeElement !== inputRef.current) {
+                  inputRef.current.focus();
+                }
+              }}
+              onClick={(e) => {
+                e.stopPropagation();
+                // ensure the input can gain focus
+                if (inputRef.current && document.activeElement !== inputRef.current) {
+                  inputRef.current.focus();
+                }
+              }}
               placeholder="輸入標籤名稱..."
               className="w-full bg-gray-800 border border-gray-700 rounded px-3 py-2 text-gray-200 placeholder-gray-500 focus:border-blue-500 focus:outline-none"
               maxLength={50}

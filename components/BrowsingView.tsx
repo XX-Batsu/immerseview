@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useCallback } from "react";
 import { FileNode, AppConfig, SlideShowState, FolderTags } from "../types";
 import { TreeNode } from "./TreeNode";
 import { ContextMenu, MenuItem } from "./ContextMenu";
@@ -51,6 +51,8 @@ interface BrowsingViewProps {
   clickedNodeId: string | null;
   /** Node-element map. */
   nodeElementMap: React.MutableRefObject<Map<string, HTMLDivElement>>;
+  /** Node map (id -> FileNode). */
+  nodeMap: React.MutableRefObject<Map<string, FileNode>>;
   /** Handle importing folders. */
   onImport: () => void;
   /** Select all / deselect all. */
@@ -101,6 +103,8 @@ interface BrowsingViewProps {
   onBatchAddTag: (nodeIds: string[], tag: string) => Promise<void>;
   /** Whether the previous session's state is being restored. */
   isRestoringState?: boolean;
+  /** Whether a directory import is in progress. */
+  isImporting?: boolean;
 }
 
 /**
@@ -124,6 +128,7 @@ export const BrowsingView: React.FC<BrowsingViewProps> = ({
   highlightedNodeId,
   clickedNodeId,
   nodeElementMap,
+  nodeMap,
   onImport,
   onToggleSelectAll,
   onToggleExpand,
@@ -147,6 +152,7 @@ export const BrowsingView: React.FC<BrowsingViewProps> = ({
   onEditTagInFolder,
   onBatchAddTag,
   isRestoringState = false,
+  isImporting = false,
 }) => {
   const [contextMenu, setContextMenu] = useState<{
     items: MenuItem[];
@@ -160,6 +166,202 @@ export const BrowsingView: React.FC<BrowsingViewProps> = ({
     targetNodeId?: string;
     targetNodeIds?: string[];
   } | null>(null);
+
+  // drag-select related state
+  const [isDraggingSelect, setIsDraggingSelect] = useState(false);
+  // use a ref to track drag state and avoid closure issues
+  const isDraggingSelectRef = React.useRef(false);
+  // track nodes already selected in this drag
+  const dragSelectedNodeIdsRef = React.useRef<Set<string>>(new Set());
+  // track whether a drag occurred (used to suppress the click event)
+  const [hasDragged, setHasDragged] = useState(false);
+  // track whether drag-select should begin
+  const dragStartTimeoutRef = React.useRef<NodeJS.Timeout | null>(null);
+  const dragStartPosRef = React.useRef<{ x: number; y: number } | null>(null);
+
+  /**
+   * Get the node under the cursor.
+   */
+  const getNodeUnderMouse = useCallback((x: number, y: number): string | null => {
+    // use elementFromPoint to get the element under the cursor
+    const element = document.elementFromPoint(x, y);
+    if (!element) return null;
+
+    // find the nearest .tree-node-item element
+    const nodeElement = element.closest('.tree-node-item') as HTMLElement;
+    if (!nodeElement) return null;
+
+    // find the corresponding nodeId in nodeElementMap
+    let foundNodeId: string | null = null;
+    nodeElementMap.current.forEach((mappedElement, nodeId) => {
+      if (mappedElement === nodeElement) {
+        foundNodeId = nodeId;
+      }
+    });
+
+    return foundNodeId;
+  }, []);
+
+  /**
+   * Handle drag-select start.
+   */
+  const handleDragSelectStart = useCallback((e: React.MouseEvent) => {
+    // only start drag-select on a left-click that is not on a button, input, or other interactive element
+    if (e.button !== 0) return;
+    const target = e.target as HTMLElement;
+    if (target.closest('button') || target.closest('input') || target.closest('[data-dialog]')) {
+      return;
+    }
+
+    // record the start position
+    const startX = e.clientX;
+    const startY = e.clientY;
+    dragStartPosRef.current = { x: startX, y: startY };
+    setHasDragged(false);
+    dragSelectedNodeIdsRef.current = new Set<string>();
+
+    // immediately listen for global mouse-move events to detect a drag
+    const handleMove = (moveEvent: MouseEvent) => {
+      const moved = Math.abs(moveEvent.clientX - startX) > 5 || 
+                   Math.abs(moveEvent.clientY - startY) > 5;
+      if (moved) {
+        // clear the deferred timer
+        if (dragStartTimeoutRef.current) {
+          clearTimeout(dragStartTimeoutRef.current);
+          dragStartTimeoutRef.current = null;
+        }
+        // remove the temporary listener
+        document.removeEventListener('mousemove', handleMove);
+        document.removeEventListener('mouseup', handleUp);
+        // start drag-select
+        setHasDragged(true);
+        isDraggingSelectRef.current = true;
+        setIsDraggingSelect(true);
+        
+        // inspect the node at the start position
+        const startNodeId = getNodeUnderMouse(startX, startY);
+        if (startNodeId) {
+          const node = nodeMap.current.get(startNodeId);
+          if (node && node.kind === 'directory') {
+            // toggle selection: select if not selected, deselect if already selected
+            const isSelected = config.selectedFolderIds.has(startNodeId);
+            onToggleSelect(startNodeId, !isSelected);
+            dragSelectedNodeIdsRef.current.add(startNodeId);
+          }
+        }
+      }
+    };
+
+    const handleUp = () => {
+      // clear the deferred timer
+      if (dragStartTimeoutRef.current) {
+        clearTimeout(dragStartTimeoutRef.current);
+        dragStartTimeoutRef.current = null;
+      }
+      // remove the temporary listener
+      document.removeEventListener('mousemove', handleMove);
+      document.removeEventListener('mouseup', handleUp);
+      dragStartPosRef.current = null;
+    };
+
+    // attach the temporary listener
+    document.addEventListener('mousemove', handleMove);
+    document.addEventListener('mouseup', handleUp);
+
+    // set a timeout timer; if no movement occurs, clear the listener
+    dragStartTimeoutRef.current = setTimeout(() => {
+      document.removeEventListener('mousemove', handleMove);
+      document.removeEventListener('mouseup', handleUp);
+      dragStartPosRef.current = null;
+    }, 200);
+  }, [getNodeUnderMouse, nodeMap, config.selectedFolderIds, onToggleSelect]);
+
+  /**
+   * Handle drag-select move.
+   */
+  const handleDragSelectMove = useCallback((e: MouseEvent) => {
+    if (!isDraggingSelectRef.current) return;
+
+    // get the node under the cursor
+    const nodeId = getNodeUnderMouse(e.clientX, e.clientY);
+    if (nodeId) {
+      const node = nodeMap.current.get(nodeId);
+      // if it's a folder that hasn't been processed in this drag yet, toggle its selection
+      if (node && node.kind === 'directory' && !dragSelectedNodeIdsRef.current.has(nodeId)) {
+        // toggle selection: select if not selected, deselect if already selected
+        const isSelected = config.selectedFolderIds.has(nodeId);
+        onToggleSelect(nodeId, !isSelected);
+        // add to this drag's processed list
+        dragSelectedNodeIdsRef.current.add(nodeId);
+      }
+    }
+  }, [getNodeUnderMouse, nodeMap, config.selectedFolderIds, onToggleSelect]);
+
+  /**
+   * Handle drag-select end.
+   */
+  const handleDragSelectEnd = useCallback((e?: MouseEvent) => {
+    // clear the deferred timer
+    if (dragStartTimeoutRef.current) {
+      clearTimeout(dragStartTimeoutRef.current);
+      dragStartTimeoutRef.current = null;
+    }
+
+    if (!isDraggingSelectRef.current) {
+      dragStartPosRef.current = null;
+      // if no drag occurred, defer resetting the flag so click events can still fire
+      setTimeout(() => {
+        setHasDragged(false);
+      }, 50);
+      return;
+    }
+
+    // check the node at the end position (if the cursor is still on a node)
+    if (e) {
+      const endNodeId = getNodeUnderMouse(e.clientX, e.clientY);
+      if (endNodeId) {
+        const node = nodeMap.current.get(endNodeId);
+        if (node && node.kind === 'directory' && !dragSelectedNodeIdsRef.current.has(endNodeId)) {
+          // toggle selection: select if not selected, deselect if already selected
+          const isSelected = config.selectedFolderIds.has(endNodeId);
+          onToggleSelect(endNodeId, !isSelected);
+          dragSelectedNodeIdsRef.current.add(endNodeId);
+        }
+      }
+    }
+
+    // clean up state
+    isDraggingSelectRef.current = false;
+    setIsDraggingSelect(false);
+    dragSelectedNodeIdsRef.current = new Set<string>();
+    dragStartPosRef.current = null;
+    
+    // defer resetting the drag flag so click events aren't triggered
+    setTimeout(() => {
+      setHasDragged(false);
+    }, 200);
+  }, [getNodeUnderMouse, config.selectedFolderIds, onToggleSelect, nodeMap]);
+
+  // listen for global mouse events
+  React.useEffect(() => {
+    if (isDraggingSelect) {
+      document.addEventListener('mousemove', handleDragSelectMove);
+      document.addEventListener('mouseup', handleDragSelectEnd);
+      return () => {
+        document.removeEventListener('mousemove', handleDragSelectMove);
+        document.removeEventListener('mouseup', handleDragSelectEnd);
+      };
+    }
+  }, [isDraggingSelect, handleDragSelectMove, handleDragSelectEnd]);
+
+  // clean up the timer
+  React.useEffect(() => {
+    return () => {
+      if (dragStartTimeoutRef.current) {
+        clearTimeout(dragStartTimeoutRef.current);
+      }
+    };
+  }, []);
 
   /**
    * Handle the context menu on a node.
@@ -203,7 +405,7 @@ export const BrowsingView: React.FC<BrowsingViewProps> = ({
                     initialTag: tag,
                     targetNodeId: node.id,
                   });
-                }, 0);
+                }, 50);
               },
             },
           ],
@@ -227,7 +429,7 @@ export const BrowsingView: React.FC<BrowsingViewProps> = ({
               mode: "add",
               targetNodeId: node.id,
             });
-          }, 0);
+          }, 50);
         },
       });
 
@@ -249,7 +451,7 @@ export const BrowsingView: React.FC<BrowsingViewProps> = ({
               mode: "add",
               targetNodeIds: selectedIds,
             });
-          }, 0);
+          }, 50);
         },
       });
 
@@ -359,16 +561,19 @@ export const BrowsingView: React.FC<BrowsingViewProps> = ({
             scrollbarWidth: "thin",
             scrollbarColor: "#4a5568 #2d3748",
           }}
+          onMouseDown={handleDragSelectStart}
         >
           {}
-          {isRestoringState && (
+          {(isRestoringState || isImporting) && (
             <div className="absolute inset-0 bg-gray-900/80 backdrop-blur-sm flex items-center justify-center z-10">
               <div className="flex flex-col items-center gap-3">
                 <div className="relative w-12 h-12">
                   <div className="absolute inset-0 border-4 border-blue-500/30 rounded-full"></div>
                   <div className="absolute inset-0 border-4 border-transparent border-t-blue-500 rounded-full animate-spin"></div>
                 </div>
-                <span className="text-sm text-gray-400">正在恢復狀態...</span>
+                <span className="text-sm text-gray-400">
+                  {isRestoringState ? "正在恢復狀態..." : "正在匯入目錄..."}
+                </span>
               </div>
             </div>
           )}
@@ -393,6 +598,8 @@ export const BrowsingView: React.FC<BrowsingViewProps> = ({
                 }
               }}
               sidebarWidth={sidebarWidth}
+              isDragSelected={false}
+              hasDragged={hasDragged}
             />
           ))}
           {rootNodes.length === 0 && (
