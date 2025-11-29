@@ -10,8 +10,8 @@ export interface FileNode {
   parentId?: string; // ID of the parent folder
 }
 
-export interface TagMap {
-  [fileName: string]: string[];
+export interface FolderTags {
+  tags: string[];
 }
 
 export interface AppConfig {
@@ -37,13 +37,15 @@ export interface ElectronBridge {
   onFullscreenChanged: (callback: (isFull: boolean) => void) => () => void;
   pickDirectory: () => Promise<string[] | null>;
   scanDirectoryPath: (dirPath: string) => Promise<PathFileNode | null>;
-  loadFolderTagsByPath: (dirPath: string) => Promise<TagMap>;
-  saveFolderTagsByPath: (dirPath: string, tags: TagMap) => Promise<boolean>;
+  loadFolderTagsByPath: (dirPath: string) => Promise<FolderTags>;
+  saveFolderTagsByPath: (dirPath: string, tags: FolderTags) => Promise<boolean>;
   saveAppState: (state: AppStateSnapshot) => Promise<boolean>;
   loadAppState: () => Promise<AppStateSnapshot | null>;
   getWindowBounds: () => Promise<{ x: number; y: number; width: number; height: number } | null>;
   setWindowBounds: (bounds: { x: number; y: number; width: number; height: number }) => Promise<boolean>;
   moveFileToTrash: (filePath: string) => Promise<boolean>;
+  loadGlobalTags: () => Promise<string[]>;
+  saveGlobalTags: (tags: string[]) => Promise<boolean>;
 }
 
 export interface AppStateSnapshot {

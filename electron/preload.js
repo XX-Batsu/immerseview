@@ -19,6 +19,8 @@ contextBridge.exposeInMainWorld('electron', {
   saveFolderTagsByPath: (dirPath, tags) => ipcRenderer.invoke('save-folder-tags-path', dirPath, tags),
   getWindowBounds: () => ipcRenderer.invoke('get-window-bounds'),
   setWindowBounds: (bounds) => ipcRenderer.invoke('set-window-bounds', bounds),
-  moveFileToTrash: (filePath) => ipcRenderer.invoke('move-file-to-trash', filePath)
+  moveFileToTrash: (filePath) => ipcRenderer.invoke('move-file-to-trash', filePath),
+  loadGlobalTags: () => ipcRenderer.invoke('load-global-tags'),
+  saveGlobalTags: (tags) => ipcRenderer.invoke('save-global-tags', tags)
 });
 

@@ -5,8 +5,8 @@ import { ChevronRight } from "lucide-react";
  * Menu-item type definition.
  */
 export type MenuItem = {
-  /** Displayed label. */
-  label: string;
+  /** Displayed label (optional when separator is true). */
+  label?: string;
   /** Click callback. */
   onClick?: () => void;
   /** Submenu items (expand to the right). */
@@ -51,6 +51,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
     y: number;
   } | null>(null);
   const submenuRef = useRef<HTMLDivElement>(null);
+  const leaveTimerRef = useRef<NodeJS.Timeout | null>(null);
 
   // compute the menu width (wide enough for the longest option)
   const calculateMenuWidth = () => {
@@ -67,11 +68,23 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   // handle outside-click to close the menu
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
+      const target = event.target as Node;
+      
+      // check whether the click was on a dialog (TagEditDialog or TagManagerView)
+      const isDialogClick = target instanceof Element && 
+        (target.closest('[data-dialog="tag-edit"]') || 
+         target.closest('[data-dialog="tag-manager"]'));
+      
+      if (isDialogClick) {
+        // click landed on a dialog — don't close the ContextMenu (let the dialog handle it)
+        return;
+      }
+      
       if (
         menuRef.current &&
-        !menuRef.current.contains(event.target as Node) &&
+        !menuRef.current.contains(target) &&
         (!submenuRef.current ||
-          !submenuRef.current.contains(event.target as Node))
+          !submenuRef.current.contains(target))
       ) {
         onClose();
       }
@@ -100,6 +113,12 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
 
   // handle menu-item hover (to show the submenu)
   const handleItemHover = (index: number, item: MenuItem) => {
+    // clear the previous deferred-clear timer
+    if (leaveTimerRef.current) {
+      clearTimeout(leaveTimerRef.current);
+      leaveTimerRef.current = null;
+    }
+
     setHoveredIndex(index);
     if (item.submenu && item.submenu.length > 0 && menuRef.current) {
       const menuItem = menuRef.current.querySelector(
@@ -119,14 +138,53 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
 
   // handle menu-item leave (defer clearing so the cursor can move onto a submenu)
   const handleItemLeave = (index: number) => {
+    // clear the previous timer (if any)
+    if (leaveTimerRef.current) {
+      clearTimeout(leaveTimerRef.current);
+      leaveTimerRef.current = null;
+    }
+
     // defer clearing hover state so the cursor can move onto a submenu
-    setTimeout(() => {
+    leaveTimerRef.current = setTimeout(() => {
       if (hoveredIndex === index) {
         setHoveredIndex(null);
         setSubmenuPosition(null);
       }
-    }, 150);
+      leaveTimerRef.current = null;
+    }, 300); // increase the delay to 300ms
   };
+
+  // handle mouse-enter on a submenu (clear the timer to keep hover state)
+  const handleSubmenuEnter = () => {
+    if (leaveTimerRef.current) {
+      clearTimeout(leaveTimerRef.current);
+      leaveTimerRef.current = null;
+    }
+  };
+
+  // handle mouse-leave on a submenu (defer clearing hover state)
+  const handleSubmenuLeave = () => {
+    if (leaveTimerRef.current) {
+      clearTimeout(leaveTimerRef.current);
+      leaveTimerRef.current = null;
+    }
+
+    leaveTimerRef.current = setTimeout(() => {
+      setHoveredIndex(null);
+      setSubmenuPosition(null);
+      leaveTimerRef.current = null;
+    }, 300);
+  };
+
+  // clean up the timer when the component unmounts
+  useEffect(() => {
+    return () => {
+      if (leaveTimerRef.current) {
+        clearTimeout(leaveTimerRef.current);
+        leaveTimerRef.current = null;
+      }
+    };
+  }, []);
 
   // handle menu-item clicks
   const handleItemClick = (item: MenuItem) => {
@@ -187,22 +245,24 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
             {item.separator && index > 0 && (
               <div className="border-t border-gray-700 my-1" />
             )}
-            <div
-              data-item-index={index}
-              className={`menu-item flex items-center justify-between px-4 py-2 text-sm text-gray-200 cursor-pointer transition-colors ${
-                item.disabled
-                  ? "opacity-50 cursor-not-allowed"
-                  : "hover:bg-gray-700"
-              }`}
-              onMouseEnter={() => handleItemHover(index, item)}
-              onMouseLeave={() => handleItemLeave(index)}
-              onClick={() => handleItemClick(item)}
-            >
-              <span className="flex-1">{item.label}</span>
-              {item.submenu && item.submenu.length > 0 && (
-                <ChevronRight size={14} className="ml-2 text-gray-400" />
-              )}
-            </div>
+            {item.separator && !item.label ? null : ( // pure divider; don't render a menu item
+              <div
+                data-item-index={index}
+                className={`menu-item flex items-center justify-between px-4 py-2 text-sm text-gray-200 cursor-pointer transition-colors ${
+                  item.disabled
+                    ? "opacity-50 cursor-not-allowed"
+                    : "hover:bg-gray-700"
+                }`}
+                onMouseEnter={() => handleItemHover(index, item)}
+                onMouseLeave={() => handleItemLeave(index)}
+                onClick={() => handleItemClick(item)}
+              >
+                <span className="flex-1">{item.label || ""}</span>
+                {item.submenu && item.submenu.length > 0 && (
+                  <ChevronRight size={14} className="ml-2 text-gray-400" />
+                )}
+              </div>
+            )}
           </React.Fragment>
         ))}
       </div>
@@ -212,15 +272,20 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
         items[hoveredIndex]?.submenu &&
         items[hoveredIndex].submenu!.length > 0 &&
         submenuPosition && (
-          <ContextMenu
-            items={items[hoveredIndex].submenu!}
-            position={submenuPosition}
-            onClose={onClose}
-            parentRef={menuRef}
-            level={level + 1}
-          />
+          <div
+            ref={submenuRef}
+            onMouseEnter={handleSubmenuEnter}
+            onMouseLeave={handleSubmenuLeave}
+          >
+            <ContextMenu
+              items={items[hoveredIndex].submenu!}
+              position={submenuPosition}
+              onClose={onClose}
+              parentRef={menuRef}
+              level={level + 1}
+            />
+          </div>
         )}
     </>
   );
 };
-

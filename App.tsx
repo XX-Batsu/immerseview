@@ -3,7 +3,7 @@ import {
   FileNode,
   AppConfig,
   SlideShowState,
-  TagMap,
+  FolderTags,
   AppStateSnapshot,
 } from "./types";
 import {
@@ -19,6 +19,7 @@ import {
 import { generatePlaylist, PlaylistResult } from "./utils/playlistGenerator";
 import { SlideshowView } from "./components/SlideshowView";
 import { BrowsingView } from "./components/BrowsingView";
+import { TagManagerView } from "./components/TagManagerView";
 import { useFullscreen } from "./hooks/useFullscreen";
 import { useFileNavigation } from "./hooks/useFileNavigation";
 
@@ -77,18 +78,20 @@ export default function App() {
 
   // ========== Tag management ==========
 
-  /** Tags on the current file. */
+  /** Tags on the current folder. */
   const [currentTags, setCurrentTags] = useState<string[]>([]);
   /** Globally known tags (for autocomplete). */
   const [knownTags, setKnownTags] = useState<string[]>([]);
-  /** Folder-tag cache (parentId -> TagMap). */
+  /** Folder-tag cache (parentId -> FolderTags). */
   const [folderTagsCache, setFolderTagsCache] = useState<
-    Record<string, TagMap>
+    Record<string, FolderTags>
   >({});
   /** Tag-filter input. */
   const [tagFilter, setTagFilter] = useState("");
   /** Content of the tag input. */
   const [tagInput, setTagInput] = useState("");
+  /** Whether the tag-manager window is open. */
+  const [isTagManagerOpen, setIsTagManagerOpen] = useState(false);
 
   // ========== Playback state ==========
 
@@ -121,6 +124,8 @@ export default function App() {
   const [clickedNodeId, setClickedNodeId] = useState<string | null>(null);
   /** Node-element map (used for scrolling to a specific node). */
   const nodeElementMap = useRef<Map<string, HTMLDivElement>>(new Map());
+  /** Whether the previous session's state is being restored. */
+  const [isRestoringState, setIsRestoringState] = useState(false);
 
   // ========== Utility functions ==========
 
@@ -268,8 +273,7 @@ export default function App() {
       // if the currently previewed item is this directory or a descendant, clear the preview
       if (previewNode) {
         const isInRemovedTree =
-          previewNode.id === nodeId ||
-          previewNode.id.startsWith(nodeId + "/");
+          previewNode.id === nodeId || previewNode.id.startsWith(nodeId + "/");
         if (isInRemovedTree) {
           setPreviewSrc((prev) => {
             if (prev && prev.startsWith("blob:")) {
@@ -319,8 +323,7 @@ export default function App() {
       // if the currently previewed item is this node or a descendant, clear the preview
       if (previewNode) {
         const isInRemovedTree =
-          previewNode.id === nodeId ||
-          previewNode.id.startsWith(nodeId + "/");
+          previewNode.id === nodeId || previewNode.id.startsWith(nodeId + "/");
         if (isInRemovedTree) {
           setPreviewSrc((prev) => {
             if (prev && prev.startsWith("blob:")) {
@@ -405,33 +408,150 @@ export default function App() {
     [removeNodeFromParent]
   );
 
-  // Load global tags on mount
+  // Load global tags on mount and migrate from localStorage
   useEffect(() => {
-    const saved = localStorage.getItem("immerseview_global_tags");
-    if (saved) {
+    const loadAndMigrateTags = async () => {
+      if (!window.electron?.loadGlobalTags) {
+        // Web environment: use localStorage
+        const saved = localStorage.getItem("immerseview_global_tags");
+        if (saved) {
+          try {
+            setKnownTags(JSON.parse(saved));
+          } catch (e) {}
+        }
+        return;
+      }
+
+      // Electron environment: prefer the file; fall back to migrating from localStorage if it doesn't exist
       try {
-        setKnownTags(JSON.parse(saved));
-      } catch (e) {}
-    }
+        const fileTags = await window.electron.loadGlobalTags();
+        if (fileTags.length > 0) {
+          // the file exists; use the tags from the file
+          setKnownTags(fileTags);
+        } else {
+          // file doesn't exist; try migrating from localStorage
+          const saved = localStorage.getItem("immerseview_global_tags");
+          if (saved) {
+            try {
+              const localStorageTags = JSON.parse(saved);
+              if (
+                Array.isArray(localStorageTags) &&
+                localStorageTags.length > 0
+              ) {
+                // migrate into the file
+                const success = await window.electron.saveGlobalTags(
+                  localStorageTags
+                );
+                if (success) {
+                  setKnownTags(localStorageTags);
+                } else {
+                  // migration failed; continue using localStorage
+                  setKnownTags(localStorageTags);
+                }
+              }
+            } catch (e) {
+              console.error("Failed to migrate tags from localStorage", e);
+            }
+          }
+        }
+      } catch (e) {
+        console.error("Failed to load global tags", e);
+        // fall back to localStorage
+        const saved = localStorage.getItem("immerseview_global_tags");
+        if (saved) {
+          try {
+            setKnownTags(JSON.parse(saved));
+          } catch (e) {}
+        }
+      }
+    };
+
+    loadAndMigrateTags();
   }, []);
 
   /**
    * Update the global tag list.
-   * Adds a new tag to the known-tag list and saves to local storage.
-   * @param newTag - new tag to add
+   * Adds a new tag to the known-tag list and saves to local storage and file.
+   * @param newTag - new tag to add (single tag or array)
    */
-  const updateGlobalTags = (newTag: string) => {
-    if (!knownTags.includes(newTag)) {
-      const updated = [...knownTags, newTag].sort();
-      setKnownTags(updated);
-      localStorage.setItem("immerseview_global_tags", JSON.stringify(updated));
-    }
-  };
+  const updateGlobalTags = useCallback(
+    async (newTag: string | string[]) => {
+      const tagsToAdd = Array.isArray(newTag) ? newTag : [newTag];
+      const newTagsSet = new Set<string>(knownTags);
+      let hasNewTags = false;
+
+      for (const tag of tagsToAdd) {
+        if (tag && tag.trim() && !newTagsSet.has(tag.trim())) {
+          newTagsSet.add(tag.trim());
+          hasNewTags = true;
+        }
+      }
+
+      if (hasNewTags) {
+        const updated = Array.from(newTagsSet).sort();
+        setKnownTags(updated);
+
+        // also save to localStorage (for backward compatibility)
+        localStorage.setItem(
+          "immerseview_global_tags",
+          JSON.stringify(updated)
+        );
+
+        // save to file (if the Electron environment is available)
+        if (window.electron?.saveGlobalTags) {
+          try {
+            await window.electron.saveGlobalTags(updated);
+          } catch (e) {
+            console.error("Failed to save global tags to file", e);
+          }
+        }
+      }
+    },
+    [knownTags]
+  );
+
+  /**
+   * Recursively collect every tag in a directory tree.
+   * @param node - node to collect from
+   * @returns set of all tags
+   */
+  const collectAllTagsFromNode = useCallback(
+    async (node: FileNode): Promise<Set<string>> => {
+      const allTags = new Set<string>();
+
+      // if it's a directory, read that directory's tags
+      if (node.kind === "directory") {
+        let folderTags: FolderTags = { tags: [] };
+        if (node.handle) {
+          folderTags = await loadFolderTags(
+            node.handle as FileSystemDirectoryHandle
+          );
+        } else if (node.path && window.electron?.loadFolderTagsByPath) {
+          folderTags = await window.electron.loadFolderTagsByPath(node.path);
+        }
+
+        // collect this folder's tags
+        folderTags.tags.forEach((tag) => allTags.add(tag));
+
+        // recursively process subdirectories
+        if (node.children) {
+          for (const child of node.children) {
+            const childTags = await collectAllTagsFromNode(child);
+            childTags.forEach((tag) => allTags.add(tag));
+          }
+        }
+      }
+
+      return allTags;
+    },
+    []
+  );
 
   /**
    * Handle importing folders.
    * Opens the file picker, scans the chosen folders, and adds them as root nodes.
    * Supports importing multiple folders at once.
+   * Reads every folder's tags on import and adds them to the known-tag list.
    */
   const handleImport = async () => {
     try {
@@ -449,6 +569,12 @@ export default function App() {
           if (persisted) {
             const node = mapPathNodeToFileNode(persisted);
             addRootNode(node);
+
+            // collect every tag under this directory tree and update known tags
+            const allTags = await collectAllTagsFromNode(node);
+            if (allTags.size > 0) {
+              await updateGlobalTags(Array.from(allTags));
+            }
           }
         }
       } else {
@@ -458,6 +584,12 @@ export default function App() {
         const node = await scanDirectory(handle);
         if (node) {
           addRootNode(node);
+
+          // collect every tag under this directory tree and update known tags
+          const allTags = await collectAllTagsFromNode(node);
+          if (allTags.size > 0) {
+            await updateGlobalTags(Array.from(allTags));
+          }
         }
       }
     } catch (e) {
@@ -468,12 +600,12 @@ export default function App() {
   /**
    * Ensure the folder's tags are loaded.
    * @param parent - parent folder node
-   * @returns tag map
+   * @returns tags (FolderTags format)
    */
   const ensureFolderTags = useCallback(
-    async (parent: FileNode): Promise<TagMap> => {
+    async (parent: FileNode): Promise<FolderTags> => {
       if (folderTagsCache[parent.id]) return folderTagsCache[parent.id];
-      let tags: TagMap = {};
+      let tags: FolderTags = { tags: [] };
       if (parent.handle) {
         tags = await loadFolderTags(parent.handle as FileSystemDirectoryHandle);
       } else if (parent.path && window.electron?.loadFolderTagsByPath) {
@@ -531,6 +663,7 @@ export default function App() {
 
   useEffect(() => {
     if (!window.electron?.loadAppState) return;
+    setIsRestoringState(true);
     window.electron.loadAppState().then((state) => {
       if (state) {
         // restore sidebar width and other settings
@@ -556,6 +689,8 @@ export default function App() {
           });
         }
         setSavedState(state);
+      } else {
+        setIsRestoringState(false);
       }
     });
   }, []);
@@ -568,12 +703,14 @@ export default function App() {
     const paths = (persistedState.rootPaths || []) as string[];
     if (paths.length === 0) {
       appliedSavedStateRef.current = true;
+      setIsRestoringState(false);
       return;
     }
 
     const importPaths = async () => {
       if (!window.electron?.scanDirectoryPath) {
         appliedSavedStateRef.current = true;
+        setIsRestoringState(false);
         return;
       }
 
@@ -610,6 +747,7 @@ export default function App() {
       }
 
       appliedSavedStateRef.current = true;
+      setIsRestoringState(false);
     };
 
     importPaths();
@@ -1030,7 +1168,7 @@ export default function App() {
   const navigate = useCallback(
     (direction: "next" | "prev") => {
       setSlideshow((prev) => {
-        if (!prev.isActive) return prev;
+        if (!prev.isActive || prev.isPaused) return prev;
 
         const folderBoundaries = folderBoundariesRef.current;
         let nextIndex = prev.currentIndex + (direction === "next" ? 1 : -1);
@@ -1130,11 +1268,25 @@ export default function App() {
   /**
    * Handle mouse clicks in slideshow mode.
    * Left click: next image; right click: previous image.
+   * When paused, clicking the image area resumes playback.
    * @param event - mouse event
    */
   const handleSlideshowMouse = useCallback(
     (event: React.MouseEvent<HTMLDivElement>) => {
       if (!slideshow.isActive) return;
+
+      // if paused, clicking the image area resumes (don't trigger a switch)
+      if (slideshow.isPaused) {
+        // check whether the click was on the image (and not on the control panel)
+        const target = event.target as HTMLElement;
+        if (target.tagName === "IMG") {
+          event.preventDefault();
+          setSlideshow((prev) => ({ ...prev, isPaused: false }));
+        }
+        return;
+      }
+
+      // normal playback: switching logic
       if (event.button === 0) {
         event.preventDefault();
         navigate("next");
@@ -1143,7 +1295,7 @@ export default function App() {
         navigate("prev");
       }
     },
-    [navigate, slideshow.isActive]
+    [navigate, slideshow.isActive, slideshow.isPaused]
   );
 
   // Auto-flip Timer
@@ -1171,6 +1323,9 @@ export default function App() {
   const handleWheel = useCallback(
     (e: WheelEvent) => {
       if (slideshow.isActive) {
+        // when paused, ignore wheel events
+        if (slideshow.isPaused) return;
+
         // playback state: wheel handling
         e.preventDefault();
         scrollAccumulator.current += Math.abs(e.deltaY);
@@ -1193,7 +1348,7 @@ export default function App() {
         }
       }
     },
-    [slideshow.isActive, navigate, navigatePreview]
+    [slideshow.isActive, slideshow.isPaused, navigate, navigatePreview]
   );
 
   useEffect(() => {
@@ -1204,8 +1359,35 @@ export default function App() {
   // Keyboard Controls
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
+      // check whether a dialog is open (TagEditDialog or TagManagerView)
+      const target = e.target as Element;
+      const isDialogOpen = target instanceof Element && 
+        (target.closest('[data-dialog="tag-edit"]') || 
+         target.closest('[data-dialog="tag-manager"]'));
+      
+      // if a dialog is open and an arrow key is pressed, skip (let the dialog handle it)
+      if (isDialogOpen && (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+        return;
+      }
+      
       if (slideshow.isActive) {
         // keyboard controls during playback
+        if (slideshow.isPaused) {
+          // while paused, only allow Space (resume) and ESC (exit)
+          switch (e.key) {
+            case " ":
+              e.preventDefault();
+              setSlideshow((prev) => ({ ...prev, isPaused: false }));
+              break;
+            case "Escape":
+              e.preventDefault();
+              stopSlideshow();
+              break;
+          }
+          return;
+        }
+
+        // normal playback: keyboard controls
         switch (e.key) {
           case "ArrowRight":
             navigate("next");
@@ -1214,6 +1396,7 @@ export default function App() {
             navigate("prev");
             break;
           case " ":
+            e.preventDefault();
             setSlideshow((prev) => ({ ...prev, isPaused: !prev.isPaused }));
             break;
           case "Escape":
@@ -1238,21 +1421,30 @@ export default function App() {
         }
       } else {
         // keyboard controls outside slideshow mode
-        switch (e.key) {
-          case "ArrowRight":
-            e.preventDefault();
-            navigatePreview("next");
-            break;
-          case "ArrowLeft":
-            e.preventDefault();
-            navigatePreview("prev");
-            break;
+        // if a dialog is open, don't handle arrow keys
+        if (!isDialogOpen) {
+          switch (e.key) {
+            case "ArrowRight":
+              e.preventDefault();
+              navigatePreview("next");
+              break;
+            case "ArrowLeft":
+              e.preventDefault();
+              navigatePreview("prev");
+              break;
+          }
         }
       }
     };
     window.addEventListener("keydown", handleKey);
     return () => window.removeEventListener("keydown", handleKey);
-  }, [slideshow.isActive, navigate, navigatePreview, stopSlideshow]);
+  }, [
+    slideshow.isActive,
+    slideshow.isPaused,
+    navigate,
+    navigatePreview,
+    stopSlideshow,
+  ]);
 
   /**
    * Handle mouse events on the preview area while not in slideshow mode.
@@ -1301,83 +1493,326 @@ export default function App() {
   }, [isFullscreen, slideshow.isActive, stopSlideshow]);
 
   /**
-   * Handle adding a tag.
-   * Adds a tag to the currently previewed file and updates the local cache and filesystem.
+   * Open the tag-manager window.
+   */
+  const openTagManager = useCallback(() => {
+    setIsTagManagerOpen(true);
+  }, []);
+
+  /**
+   * Close the tag-manager window.
+   */
+  const closeTagManager = useCallback(() => {
+    setIsTagManagerOpen(false);
+  }, []);
+
+  /**
+   * Remove a tag from every folder.
+   * @param tag - tag to remove
+   */
+  const removeTagFromAllFolders = useCallback(
+    async (tag: string) => {
+      const processNode = async (node: FileNode): Promise<void> => {
+        if (node.kind === "directory") {
+          let folderTags: FolderTags = { tags: [] };
+
+          // read the folder's tags
+          if (node.handle) {
+            folderTags = await loadFolderTags(
+              node.handle as FileSystemDirectoryHandle
+            );
+          } else if (node.path && window.electron?.loadFolderTagsByPath) {
+            folderTags = await window.electron.loadFolderTagsByPath(node.path);
+          }
+
+          // remove the tag from the folder's tag list
+          const hasTag = folderTags.tags.includes(tag);
+          if (hasTag) {
+            const newFolderTags: FolderTags = {
+              tags: folderTags.tags.filter((t) => t !== tag),
+            };
+
+            // save the tag file
+            if (node.handle) {
+              await saveFolderTags(
+                node.handle as FileSystemDirectoryHandle,
+                newFolderTags
+              );
+            } else if (node.path && window.electron?.saveFolderTagsByPath) {
+              await window.electron.saveFolderTagsByPath(
+                node.path,
+                newFolderTags
+              );
+            }
+
+            // update the cache
+            setFolderTagsCache((prev) => ({
+              ...prev,
+              [node.id]: newFolderTags,
+            }));
+
+            // if the currently previewed file is in this folder, refresh the current tags
+            if (previewNode && previewNode.parentId === node.id) {
+              setCurrentTags(newFolderTags.tags);
+            }
+          }
+
+          // recursively process children
+          if (node.children) {
+            for (const child of node.children) {
+              await processNode(child);
+            }
+          }
+        }
+      };
+
+      // process every root node
+      for (const rootNode of rootNodes) {
+        await processNode(rootNode);
+      }
+
+      // remove from the global tag list
+      const newKnownTags = knownTags.filter((t) => t !== tag);
+      setKnownTags(newKnownTags);
+      localStorage.setItem(
+        "immerseview_global_tags",
+        JSON.stringify(newKnownTags)
+      );
+      if (window.electron?.saveGlobalTags) {
+        await window.electron.saveGlobalTags(newKnownTags);
+      }
+    },
+    [rootNodes, knownTags, previewNode]
+  );
+
+  /**
+   * Handle tag-deletion confirmation.
+   * @param tag - tag to delete
+   * @returns the user's choice
+   */
+  const handleDeleteTag = useCallback(
+    async (
+      tag: string
+    ): Promise<"remove-from-all" | "remove-from-list" | "cancel"> => {
+      // step 1: ask whether to remove from every folder
+      const removeFromAll = confirm(
+        `確定要刪除標籤 "${tag}" 嗎？\n\n點擊「確定」將從所有資料夾的標籤檔案中移除此標籤。\n點擊「取消」將只從標籤清單中移除。`
+      );
+
+      if (removeFromAll) {
+        // user chose to remove from every folder
+        await removeTagFromAllFolders(tag);
+        return "remove-from-all";
+      } else {
+        // step 2: ask whether to remove only from the list
+        const removeFromList = confirm(
+          `只從標籤清單中移除 "${tag}"，保留在資料夾檔案中？\n\n點擊「確定」將只從清單移除。\n點擊「取消」將取消操作。`
+        );
+
+        if (removeFromList) {
+          return "remove-from-list";
+        } else {
+          return "cancel";
+        }
+      }
+    },
+    [removeTagFromAllFolders]
+  );
+
+  /**
+   * Add a tag to the given path.
+   * @param nodeId - path node ID
+   * @param tag - tag to add
+   */
+  const addTagToFolder = useCallback(
+    async (nodeId: string, tag: string) => {
+      const node = nodeMap.current.get(nodeId);
+      if (!node || node.kind !== "directory") return;
+
+      const cleanTag = tag.trim();
+      if (!cleanTag) return;
+
+      // update the global tag list
+      await updateGlobalTags(cleanTag);
+
+      // ensure tags are loaded
+      const folderTags = await ensureFolderTags(node);
+
+      // if the tag already exists, don't add a duplicate
+      if (folderTags.tags.includes(cleanTag)) return;
+
+      const newFolderTags: FolderTags = {
+        tags: [...folderTags.tags, cleanTag].sort(),
+      };
+
+      setFolderTagsCache((prev) => ({ ...prev, [nodeId]: newFolderTags }));
+
+      if (node.handle) {
+        await saveFolderTags(
+          node.handle as FileSystemDirectoryHandle,
+          newFolderTags
+        );
+      } else if (node.path && window.electron?.saveFolderTagsByPath) {
+        await window.electron.saveFolderTagsByPath(node.path, newFolderTags);
+      }
+    },
+    [ensureFolderTags, updateGlobalTags]
+  );
+
+  /**
+   * Remove a tag from the given path.
+   * @param nodeId - path node ID
+   * @param tag - tag to remove
+   * @returns whether the tag was also removed from the global tag list
+   */
+  const removeTagFromFolder = useCallback(
+    async (nodeId: string, tag: string): Promise<boolean> => {
+      const node = nodeMap.current.get(nodeId);
+      if (!node || node.kind !== "directory") return false;
+
+      // ensure tags are loaded
+      const folderTags = await ensureFolderTags(node);
+
+      if (!folderTags.tags.includes(tag)) return false;
+
+      // ask the user whether to also delete from the global tag list
+      const removeFromGlobal = confirm(
+        `是否要從全局標籤清單中移除標籤 "${tag}"？\n\n點擊「確定」將從所有目錄和全局清單移除。\n點擊「取消」將只從當前目錄移除。`
+      );
+
+      if (removeFromGlobal) {
+        // the user chose to remove from global; call removeTagFromAllFolders
+        // it also removes the tag from every folder and updates the global list
+        await removeTagFromAllFolders(tag);
+        return true;
+      } else {
+        // only remove from the current folder; don't update the global list
+        const newFolderTags: FolderTags = {
+          tags: folderTags.tags.filter((t) => t !== tag),
+        };
+
+        setFolderTagsCache((prev) => ({ ...prev, [nodeId]: newFolderTags }));
+
+        if (node.handle) {
+          await saveFolderTags(
+            node.handle as FileSystemDirectoryHandle,
+            newFolderTags
+          );
+        } else if (node.path && window.electron?.saveFolderTagsByPath) {
+          await window.electron.saveFolderTagsByPath(node.path, newFolderTags);
+        }
+        return false;
+      }
+    },
+    [ensureFolderTags, removeTagFromAllFolders]
+  );
+
+  /**
+   * Edit a tag on the given path.
+   * @param nodeId - path node ID
+   * @param oldTag - old tag name
+   * @param newTag - new tag name
+   */
+  const editTagInFolder = useCallback(
+    async (nodeId: string, oldTag: string, newTag: string) => {
+      const node = nodeMap.current.get(nodeId);
+      if (!node || node.kind !== "directory") return;
+
+      const cleanNewTag = newTag.trim();
+      if (!cleanNewTag) return;
+
+      // ensure tags are loaded
+      const folderTags = await ensureFolderTags(node);
+
+      if (!folderTags.tags.includes(oldTag)) return;
+
+      // replace the tag
+      const newFolderTags: FolderTags = {
+        tags: folderTags.tags
+          .map((t) => (t === oldTag ? cleanNewTag : t))
+          .sort(),
+      };
+
+      setFolderTagsCache((prev) => ({ ...prev, [nodeId]: newFolderTags }));
+
+      if (node.handle) {
+        await saveFolderTags(
+          node.handle as FileSystemDirectoryHandle,
+          newFolderTags
+        );
+      } else if (node.path && window.electron?.saveFolderTagsByPath) {
+        await window.electron.saveFolderTagsByPath(node.path, newFolderTags);
+      }
+
+      // if the new tag name differs from the old one and is not already in the global tag list, add it
+      if (cleanNewTag !== oldTag && !knownTags.includes(cleanNewTag)) {
+        await updateGlobalTags(cleanNewTag);
+      }
+    },
+    [ensureFolderTags, knownTags, updateGlobalTags]
+  );
+
+  /**
+   * Add a tag to multiple paths in bulk.
+   * @param nodeIds - array of path node IDs
+   * @param tag - tag to add
+   */
+  const batchAddTag = useCallback(
+    async (nodeIds: string[], tag: string) => {
+      const cleanTag = tag.trim();
+      if (!cleanTag) return;
+
+      // update the global tag list
+      await updateGlobalTags(cleanTag);
+
+      // add a tag to each path
+      for (const nodeId of nodeIds) {
+        await addTagToFolder(nodeId, cleanTag);
+      }
+    },
+    [addTagToFolder, updateGlobalTags]
+  );
+
+  /**
+   * Handle adding a tag (to the current folder).
+   * Adds the tag to the current preview file's folder and updates the local cache and filesystem.
    * @param tag - tag to add
    */
   const handleAddTag = async (tag: string) => {
     if (!previewNode || !previewNode.parentId) return;
-    const parentId = previewNode.parentId;
-    const parentNode = parentMap.current.get(previewNode.id);
-    if (!parentNode) return;
+    await addTagToFolder(previewNode.parentId, tag);
+    setTagInput("");
 
-    const cleanTag = tag.trim();
-    if (!cleanTag) return;
-
-    // Update Global
-    updateGlobalTags(cleanTag);
-
-    // Update Local Cache
-    const currentFolderTags = folderTagsCache[parentId] || {};
-    const fileTags = currentFolderTags[previewNode.name] || [];
-    if (!fileTags.includes(cleanTag)) {
-      const newFileTags = [...fileTags, cleanTag];
-      const newFolderTags = {
-        ...currentFolderTags,
-        [previewNode.name]: newFileTags,
-      };
-
-      setFolderTagsCache((prev) => ({ ...prev, [parentId]: newFolderTags }));
-      setCurrentTags(newFileTags);
-      setTagInput("");
-
-      if (parentNode.handle) {
-        await saveFolderTags(
-          parentNode.handle as FileSystemDirectoryHandle,
-          newFolderTags
-        );
-      } else if (parentNode.path && window.electron?.saveFolderTagsByPath) {
-        await window.electron.saveFolderTagsByPath(
-          parentNode.path,
-          newFolderTags
-        );
-      }
-    }
+    // refresh the current-tags display (show the folder's tags)
+    const folderTags = await ensureFolderTags(
+      nodeMap.current.get(previewNode.parentId)!
+    );
+    setCurrentTags(folderTags.tags);
   };
 
   /**
-   * Handle removing a tag.
-   * Removes the tag from the currently previewed file and updates both the local cache and the filesystem.
+   * Handle removing a tag (from the current folder).
+   * Removes the tag from the current preview file's folder and updates both the local cache and the filesystem.
    * @param tagToRemove - tag to remove
    */
   const handleRemoveTag = async (tagToRemove: string) => {
     if (!previewNode || !previewNode.parentId) return;
-    const parentId = previewNode.parentId;
-    const parentNode = parentMap.current.get(previewNode.id);
-    if (!parentNode) return;
+    await removeTagFromFolder(previewNode.parentId, tagToRemove);
 
-    const currentFolderTags = folderTagsCache[parentId] || {};
-    const fileTags = currentFolderTags[previewNode.name] || [];
-    const newFileTags = fileTags.filter((t) => t !== tagToRemove);
-    const newFolderTags = {
-      ...currentFolderTags,
-      [previewNode.name]: newFileTags,
-    };
+    // refresh the current-tags display (show the folder's tags)
+    const folderTags = await ensureFolderTags(
+      nodeMap.current.get(previewNode.parentId)!
+    );
+    setCurrentTags(folderTags.tags);
+  };
 
-    setFolderTagsCache((prev) => ({ ...prev, [parentId]: newFolderTags }));
-    setCurrentTags(newFileTags);
-
-    if (parentNode.handle) {
-      await saveFolderTags(
-        parentNode.handle as FileSystemDirectoryHandle,
-        newFolderTags
-      );
-    } else if (parentNode.path && window.electron?.saveFolderTagsByPath) {
-      await window.electron.saveFolderTagsByPath(
-        parentNode.path,
-        newFolderTags
-      );
-    }
+  /**
+   * Remove a tag from the current path (alias, used by the pause UI).
+   * Behaviour is identical to handleRemoveTag; both target the folder.
+   * @param tagToRemove - tag to remove
+   */
+  const handleRemoveTagFromFolder = async (tagToRemove: string) => {
+    await handleRemoveTag(tagToRemove);
   };
 
   /**
@@ -1548,6 +1983,16 @@ export default function App() {
   if (slideshow.isActive) {
     const { progress, countdown } = getProgressInfo();
 
+    // get every tag on the current path (for the pause UI)
+    const getFolderAllTags = (): string[] => {
+      if (!previewNode || !previewNode.parentId) return [];
+      const parentId = previewNode.parentId;
+      const folderTags = folderTagsCache[parentId] || { tags: [] };
+      return folderTags.tags || [];
+    };
+
+    const folderAllTags = getFolderAllTags();
+
     return (
       <SlideshowView
         slideshow={slideshow}
@@ -1555,6 +2000,7 @@ export default function App() {
         previewNode={previewNode}
         previewSrc={previewSrc}
         currentTags={currentTags}
+        folderAllTags={folderAllTags}
         tagInput={tagInput}
         setTagInput={setTagInput}
         knownTags={knownTags}
@@ -1567,50 +2013,73 @@ export default function App() {
         onToggleFullscreen={toggleFullscreen}
         onAddTag={handleAddTag}
         onRemoveTag={handleRemoveTag}
+        onRemoveTagFromFolder={handleRemoveTagFromFolder}
+        onResume={() => setSlideshow((prev) => ({ ...prev, isPaused: false }))}
       />
     );
   }
 
   // browse-mode view
   return (
-    <BrowsingView
-      rootNodes={rootNodes}
-      config={config}
-      setConfig={setConfig}
-      sidebarWidth={sidebarWidth}
-      sidebarRef={sidebarRef}
-      treeContainerRef={treeContainerRef}
-      previewNode={previewNode}
-      previewSrc={previewSrc}
-      currentTags={currentTags}
-      tagFilter={tagFilter}
-      setTagFilter={setTagFilter}
-      slideshow={slideshow}
-      previewAreaRef={previewAreaRef}
-      highlightedNodeId={highlightedNodeId}
-      clickedNodeId={clickedNodeId}
-      nodeElementMap={nodeElementMap}
-      onImport={handleImport}
-      onToggleSelectAll={toggleSelectAll}
-      onToggleExpand={(id) =>
-        setConfig((prev) => {
-          const newSet = new Set(prev.expandedFolderIds);
-          if (newSet.has(id)) newSet.delete(id);
-          else newSet.add(id);
-          return { ...prev, expandedFolderIds: newSet };
-        })
-      }
-      onToggleSelect={toggleSelection}
-      onSelectNode={loadFile}
-      onFolderClick={handleFolderClick}
-      onPreviewMouse={handlePreviewMouse}
-      onDragStart={handleDragStart}
-      onStartSlideshow={startSlideshow}
-      onClearAllPaths={clearAllPaths}
-      onCollapseAllFolders={collapseAllFolders}
-      onRemoveRootNode={removeRootNode}
-      onRemoveNode={removeNodeFromParent}
-      onDeleteFile={deleteFile}
-    />
+    <>
+      <BrowsingView
+        rootNodes={rootNodes}
+        config={config}
+        setConfig={setConfig}
+        sidebarWidth={sidebarWidth}
+        sidebarRef={sidebarRef}
+        treeContainerRef={treeContainerRef}
+        previewNode={previewNode}
+        previewSrc={previewSrc}
+        currentTags={currentTags}
+        tagFilter={tagFilter}
+        setTagFilter={setTagFilter}
+        slideshow={slideshow}
+        previewAreaRef={previewAreaRef}
+        highlightedNodeId={highlightedNodeId}
+        clickedNodeId={clickedNodeId}
+        nodeElementMap={nodeElementMap}
+        onImport={handleImport}
+        onToggleSelectAll={toggleSelectAll}
+        onToggleExpand={(id) =>
+          setConfig((prev) => {
+            const newSet = new Set(prev.expandedFolderIds);
+            if (newSet.has(id)) newSet.delete(id);
+            else newSet.add(id);
+            return { ...prev, expandedFolderIds: newSet };
+          })
+        }
+        onToggleSelect={toggleSelection}
+        onSelectNode={loadFile}
+        onFolderClick={handleFolderClick}
+        onPreviewMouse={handlePreviewMouse}
+        onDragStart={handleDragStart}
+        onStartSlideshow={startSlideshow}
+        onClearAllPaths={clearAllPaths}
+        onCollapseAllFolders={collapseAllFolders}
+        onRemoveRootNode={removeRootNode}
+        onRemoveNode={removeNodeFromParent}
+        onDeleteFile={deleteFile}
+        onOpenTagManager={openTagManager}
+        knownTags={knownTags}
+        folderTagsCache={folderTagsCache}
+        ensureFolderTags={ensureFolderTags}
+        onAddTagToFolder={addTagToFolder}
+        onRemoveTagFromFolder={removeTagFromFolder}
+        onEditTagInFolder={editTagInFolder}
+        onBatchAddTag={batchAddTag}
+        isRestoringState={isRestoringState}
+      />
+      <TagManagerView
+        isOpen={isTagManagerOpen}
+        onClose={closeTagManager}
+        onDeleteTag={handleDeleteTag}
+        onTagsUpdated={(tags) => {
+          setKnownTags(tags);
+          // also update localStorage (backward compatibility)
+          localStorage.setItem("immerseview_global_tags", JSON.stringify(tags));
+        }}
+      />
+    </>
   );
 }

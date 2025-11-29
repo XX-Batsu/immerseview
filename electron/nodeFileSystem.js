@@ -48,15 +48,41 @@ export async function scanDirectoryPath(dirPath, parentId = '') {
   };
 }
 
+/**
+ * Load folder tags.
+ * Supports both the new format (FolderTags) and the legacy format for backward compatibility.
+ */
 export async function loadFolderTagsByPath(dirPath) {
   try {
     const file = await fs.readFile(path.join(dirPath, TAG_FILE_NAME), 'utf-8');
-    return JSON.parse(file);
+    const data = JSON.parse(file);
+    
+    // check whether this is the new format (FolderTags)
+    if (data && typeof data === 'object' && Array.isArray(data.tags)) {
+      return { tags: data.tags };
+    }
+    
+    // legacy format: collect tags from every file, merge-dedup, and use as the path's tags
+    if (data && typeof data === 'object') {
+      const allTags = new Set();
+      for (const tags of Object.values(data)) {
+        if (Array.isArray(tags)) {
+          tags.forEach((tag) => allTags.add(tag));
+        }
+      }
+      return { tags: Array.from(allTags).sort() };
+    }
+    
+    return { tags: [] };
   } catch {
-    return {};
+    return { tags: [] };
   }
 }
 
+/**
+ * Save folder tags.
+ * Uses the new format (FolderTags).
+ */
 export async function saveFolderTagsByPath(dirPath, tags) {
   const filePath = path.join(dirPath, TAG_FILE_NAME);
   await fs.writeFile(filePath, JSON.stringify(tags, null, 2), 'utf-8');

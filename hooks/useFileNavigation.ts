@@ -1,5 +1,5 @@
 import { useCallback } from 'react';
-import { FileNode } from '../types';
+import { FileNode, FolderTags } from '../types';
 import { getImageFile } from '../services/fileSystem';
 
 /**
@@ -7,9 +7,9 @@ import { getImageFile } from '../services/fileSystem';
  * Handles file loading and preview logic.
  * @param setPreviewSrc - set the preview image URL
  * @param setPreviewNode - set the currently previewed node
- * @param setCurrentTags - set the tags for the current file
+ * @param setCurrentTags - set the tags for the current folder
  * @param setClickedNodeId - set the clicked node ID
- * @param ensureFolderTags - ensure folder tags are loaded and return the tag map
+ * @param ensureFolderTags - ensure folder tags are loaded and return them (FolderTags format)
  * @param parentMap - parent-node map (id -> parent node)
  */
 export const useFileNavigation = (
@@ -17,7 +17,7 @@ export const useFileNavigation = (
   setPreviewNode: React.Dispatch<React.SetStateAction<FileNode | null>>,
   setCurrentTags: React.Dispatch<React.SetStateAction<string[]>>,
   setClickedNodeId: React.Dispatch<React.SetStateAction<string | null>>,
-  ensureFolderTags: (parent: FileNode) => Promise<Record<string, string[]>>,
+  ensureFolderTags: (parent: FileNode) => Promise<FolderTags>,
   parentMap: React.MutableRefObject<Map<string, FileNode>>
 ) => {
   /**
@@ -51,8 +51,9 @@ export const useFileNavigation = (
     if (node.parentId) {
       const parent = parentMap.current.get(node.id);
       if (parent && parent.kind === 'directory') {
-        const tags = await ensureFolderTags(parent);
-        setCurrentTags(tags[node.name] || []);
+        const folderTags = await ensureFolderTags(parent);
+        // set the current folder's tags
+        setCurrentTags(folderTags.tags || []);
       } else {
         setCurrentTags([]);
       }

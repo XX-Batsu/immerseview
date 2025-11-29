@@ -1,0 +1,199 @@
+import React, { useState, useEffect, useRef } from 'react';
+import { X } from 'lucide-react';
+
+/**
+ * Props for TagEditDialog.
+ */
+interface TagEditDialogProps {
+  /** Whether to show the dialog. */
+  isOpen: boolean;
+  /** Close the dialog. */
+  onClose: () => void;
+  /** Confirm callback; receives the tag name. */
+  onConfirm: (tag: string) => void;
+  /** Mode: add or edit. */
+  mode: 'add' | 'edit';
+  /** Initial tag name (used in edit mode). */
+  initialTag?: string;
+  /** Globally known tags (for autocomplete). */
+  knownTags: string[];
+  /** Tags already present on the current path (used to show existing tags). */
+  existingTags?: string[];
+}
+
+/**
+ * Tag-edit dialog component.
+ * Provides a tag input with autocomplete suggestions.
+ */
+export const TagEditDialog: React.FC<TagEditDialogProps> = ({
+  isOpen,
+  onClose,
+  onConfirm,
+  mode,
+  initialTag = '',
+  knownTags,
+  existingTags = []
+}) => {
+  const [tagInput, setTagInput] = useState('');
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  // when the dialog opens, set the initial value and focus the input
+  useEffect(() => {
+    if (isOpen) {
+      setTagInput(mode === 'edit' ? initialTag : '');
+      // delay the focus call to ensure the dialog has rendered, and include retry logic
+      const focusInput = () => {
+        if (inputRef.current) {
+          inputRef.current.focus();
+          inputRef.current.select();
+          // if the first focus attempt fails, try again
+          if (document.activeElement !== inputRef.current) {
+            setTimeout(() => {
+              inputRef.current?.focus();
+              inputRef.current?.select();
+            }, 50);
+          }
+        }
+      };
+      setTimeout(focusInput, 100);
+      // extra retry so the input can gain focus
+      setTimeout(focusInput, 200);
+    } else {
+      // reset state on close
+      setTagInput('');
+    }
+  }, [isOpen, mode, initialTag, onClose]);
+
+  // handle ESC to close
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      }
+    };
+
+    window.addEventListener('keydown', handleEscape);
+    return () => window.removeEventListener('keydown', handleEscape);
+  }, [isOpen, onClose]);
+
+  // handle confirm
+  const handleConfirm = () => {
+    const trimmedTag = tagInput.trim();
+    if (!trimmedTag) return;
+    
+    onConfirm(trimmedTag);
+    setTagInput('');
+  };
+
+  // handle keyboard events
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      handleConfirm();
+    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      // stop arrow-key events from bubbling so the preview image doesn't page-turn
+      e.stopPropagation();
+    }
+  };
+
+  // filter autocomplete suggestions
+  const suggestions = knownTags.filter(t => 
+    t.toLowerCase().includes(tagInput.toLowerCase()) &&
+    t !== tagInput.trim() &&
+    !existingTags.includes(t)
+  );
+
+  if (!isOpen) {
+    return null;
+  }
+
+  return (
+    <div
+      className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center"
+      style={{ zIndex: 2000 }}
+      data-dialog="tag-edit"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) {
+          onClose();
+        }
+      }}
+    >
+      <div
+        className="bg-gray-900 border border-gray-800 rounded-lg shadow-2xl w-full max-w-md p-6"
+        onClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => {
+          // stop propagation of all keyboard events to avoid triggering the parent's keyboard handler
+          if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+            e.stopPropagation();
+          }
+        }}
+      >
+        <div className="flex items-center justify-between mb-4">
+          <h2 className="text-xl font-bold text-gray-200">
+            {mode === 'edit' ? '編輯標籤' : '新增標籤'}
+          </h2>
+          <button
+            onClick={onClose}
+            className="text-gray-400 hover:text-gray-200 transition-colors p-1 rounded hover:bg-gray-800"
+            title="關閉"
+          >
+            <X size={20} />
+          </button>
+        </div>
+
+        <div className="space-y-4">
+          <div className="relative">
+            <input
+              ref={inputRef}
+              type="text"
+              value={tagInput}
+              onChange={(e) => setTagInput(e.target.value)}
+              onKeyDown={handleKeyDown}
+              placeholder="輸入標籤名稱..."
+              className="w-full bg-gray-800 border border-gray-700 rounded px-3 py-2 text-gray-200 placeholder-gray-500 focus:border-blue-500 focus:outline-none"
+              maxLength={50}
+              autoFocus
+            />
+            
+            {}
+            {tagInput && suggestions.length > 0 && (
+              <div className="absolute top-full left-0 right-0 mt-1 bg-gray-800 border border-gray-700 rounded max-h-32 overflow-y-auto z-10">
+                {suggestions.map(tag => (
+                  <div
+                    key={tag}
+                    className="px-3 py-2 hover:bg-blue-600 cursor-pointer text-sm text-gray-200"
+                    onClick={() => {
+                      setTagInput(tag);
+                      setTimeout(() => handleConfirm(), 0);
+                    }}
+                  >
+                    {tag}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="flex gap-2 justify-end">
+            <button
+              onClick={onClose}
+              className="px-4 py-2 bg-gray-800 hover:bg-gray-700 text-gray-200 rounded transition-colors"
+            >
+              取消
+            </button>
+            <button
+              onClick={handleConfirm}
+              disabled={!tagInput.trim()}
+              className="px-4 py-2 bg-blue-600 hover:bg-blue-500 disabled:bg-gray-700 disabled:cursor-not-allowed text-white rounded transition-colors"
+            >
+              確定
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+

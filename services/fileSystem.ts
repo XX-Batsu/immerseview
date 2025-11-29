@@ -1,5 +1,5 @@
 
-import { FileNode, TagMap, SUPPORTED_EXTENSIONS } from '../types';
+import { FileNode, FolderTags, SUPPORTED_EXTENSIONS } from '../types';
 
 const TAG_FILE_NAME = '.immerse_tags.json';
 
@@ -94,19 +94,45 @@ export async function scanDirectory(
 }
 
 // Tagging System
-export async function loadFolderTags(dirHandle: FileSystemDirectoryHandle): Promise<TagMap> {
+/**
+ * Load folder tags.
+ * Supports both the new format (FolderTags) and the legacy format for backward compatibility.
+ */
+export async function loadFolderTags(dirHandle: FileSystemDirectoryHandle): Promise<FolderTags> {
   try {
     const fileHandle = await dirHandle.getFileHandle(TAG_FILE_NAME);
     const file = await fileHandle.getFile();
     const text = await file.text();
-    return JSON.parse(text);
+    const data = JSON.parse(text);
+    
+    // check whether this is the new format (FolderTags)
+    if (data && typeof data === 'object' && Array.isArray(data.tags)) {
+      return { tags: data.tags };
+    }
+    
+    // legacy format: collect tags from every file, merge-dedup, and use as the path's tags
+    if (data && typeof data === 'object') {
+      const allTags = new Set<string>();
+      for (const tags of Object.values(data)) {
+        if (Array.isArray(tags)) {
+          tags.forEach((tag: string) => allTags.add(tag));
+        }
+      }
+      return { tags: Array.from(allTags).sort() };
+    }
+    
+    return { tags: [] };
   } catch (e) {
     // File doesn't exist or error reading
-    return {};
+    return { tags: [] };
   }
 }
 
-export async function saveFolderTags(dirHandle: FileSystemDirectoryHandle, tags: TagMap): Promise<void> {
+/**
+ * Save folder tags.
+ * Uses the new format (FolderTags).
+ */
+export async function saveFolderTags(dirHandle: FileSystemDirectoryHandle, tags: FolderTags): Promise<void> {
   try {
     const fileHandle = await dirHandle.getFileHandle(TAG_FILE_NAME, { create: true });
     const writable = await fileHandle.createWritable();

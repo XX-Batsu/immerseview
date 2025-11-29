@@ -10,10 +10,16 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const devServerUrl = process.env.VITE_DEV_SERVER_URL ?? 'http://127.0.0.1:5173';
 const isDevelopment = process.env.NODE_ENV === 'development';
 const STATE_FILE_NAME = 'playback-state.bin';
+const GLOBAL_TAGS_FILE_NAME = 'global-tags.bin';
 
 const getStateFilePath = () => {
   const userDataDir = app.getPath('userData');
   return path.join(userDataDir, STATE_FILE_NAME);
+};
+
+const getGlobalTagsFilePath = () => {
+  const userDataDir = app.getPath('userData');
+  return path.join(userDataDir, GLOBAL_TAGS_FILE_NAME);
 };
 
 let mainWindow;
@@ -175,6 +181,31 @@ ipcMain.handle('move-file-to-trash', async (_event, filePath) => {
     return true;
   } catch (e) {
     console.error('Failed to move file to trash', e);
+    return false;
+  }
+});
+
+ipcMain.handle('load-global-tags', async () => {
+  try {
+    const filePath = getGlobalTagsFilePath();
+    await fsPromises.access(filePath, fs.constants.R_OK);
+    const compressed = await fsPromises.readFile(filePath);
+    const raw = zlib.inflateSync(compressed);
+    const parsed = JSON.parse(raw.toString('utf-8'));
+    return parsed?.tags ?? [];
+  } catch {
+    return [];
+  }
+});
+
+ipcMain.handle('save-global-tags', async (_event, tags) => {
+  try {
+    const payload = JSON.stringify({ version: 1, tags });
+    const compressed = zlib.deflateSync(payload);
+    await fsPromises.writeFile(getGlobalTagsFilePath(), compressed);
+    return true;
+  } catch (e) {
+    console.error('Failed to save global tags', e);
     return false;
   }
 });

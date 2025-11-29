@@ -14,8 +14,10 @@ interface SlideshowViewProps {
   previewNode: FileNode | null;
   /** Current preview image URL. */
   previewSrc: string | null;
-  /** Tags on the current file. */
+  /** Tags on the current folder. */
   currentTags: string[];
+  /** All tags on the current path (for the pause UI — same as currentTags). */
+  folderAllTags: string[];
   /** Content of the tag input. */
   tagInput: string;
   /** Set the content of the tag input. */
@@ -36,10 +38,14 @@ interface SlideshowViewProps {
   onNavigate: (direction: 'next' | 'prev') => void;
   /** Toggle fullscreen. */
   onToggleFullscreen: () => void;
-  /** Add a tag. */
+  /** Add a tag to the current folder. */
   onAddTag: (tag: string) => void;
-  /** Remove a tag. */
+  /** Remove a tag from the current folder. */
   onRemoveTag: (tag: string) => void;
+  /** Remove a tag from the current folder (alias; same as onRemoveTag). */
+  onRemoveTagFromFolder: (tag: string) => void;
+  /** Resume playback (click the image area). */
+  onResume: () => void;
 }
 
 /**
@@ -52,6 +58,7 @@ export const SlideshowView: React.FC<SlideshowViewProps> = ({
   previewNode,
   previewSrc,
   currentTags,
+  folderAllTags,
   tagInput,
   setTagInput,
   knownTags,
@@ -63,7 +70,9 @@ export const SlideshowView: React.FC<SlideshowViewProps> = ({
   onNavigate,
   onToggleFullscreen,
   onAddTag,
-  onRemoveTag
+  onRemoveTag,
+  onRemoveTagFromFolder,
+  onResume
 }) => {
   return (
     <div
@@ -76,13 +85,14 @@ export const SlideshowView: React.FC<SlideshowViewProps> = ({
         <img 
           src={previewSrc} 
           alt="Slideshow"
-          className="transition-transform duration-300 ease-out"
+          className="transition-transform duration-300 ease-out cursor-pointer"
           style={{ 
             maxWidth: '100%', 
             maxHeight: '100%', 
             objectFit: 'contain',
             transform: `scale(${slideshow.zoom})`
-          }} 
+          }}
+          onClick={slideshow.isPaused ? onResume : undefined}
         />
       )}
       
@@ -104,31 +114,37 @@ export const SlideshowView: React.FC<SlideshowViewProps> = ({
       {}
       {slideshow.isPaused && (
         <div
-          className="absolute inset-x-0 bottom-0 bg-gray-900/90 text-white p-6 backdrop-blur-sm border-t border-gray-700 animate-in slide-in-from-bottom-5"
+          className="absolute inset-x-0 bottom-0 bg-gray-900/90 text-white p-3 backdrop-blur-sm border-t border-gray-700"
           onMouseDown={(event) => event.stopPropagation()}
         >
-          <div className="max-w-6xl mx-auto flex flex-col gap-4">
+          <div className="max-w-4xl mx-auto flex flex-col gap-2">
             
             {}
             <div className="flex justify-between items-start">
-              <div>
-                 <h2 className="text-xl font-bold truncate max-w-2xl">{previewNode?.name}</h2>
-                 <p className="text-gray-400 text-sm font-mono truncate max-w-3xl">{previewNode?.parentId}</p>
+              <div className="flex-1 min-w-0">
+                 <h2 className="text-base font-bold truncate">{previewNode?.name}</h2>
+                 <p className="text-gray-400 text-sm font-mono truncate">{previewNode?.parentId}</p>
               </div>
-              <button onClick={onStop} className="p-2 hover:bg-gray-700 rounded-full text-red-400 transition-colors">
-                <X size={24} />
-              </button>
             </div>
 
             {}
-            <div className="flex flex-wrap gap-2 items-center">
-              <TagIcon size={18} className="text-yellow-500" />
-              {currentTags.map(tag => (
-                <span key={tag} className="bg-gray-700 px-2 py-1 rounded-md text-sm flex items-center gap-1">
-                  {tag}
-                  <button onClick={() => onRemoveTag(tag)} className="hover:text-red-400"><X size={12}/></button>
-                </span>
-              ))}
+            <div className="flex flex-wrap gap-1.5 items-center">
+              <TagIcon size={16} className="text-yellow-500 shrink-0" />
+              {folderAllTags.length > 0 ? (
+                folderAllTags.map(tag => (
+                  <span key={tag} className="bg-gray-700 px-2 py-1 rounded text-sm flex items-center gap-1">
+                    {tag}
+                    <button 
+                      onClick={() => onRemoveTagFromFolder(tag)} 
+                      className="hover:text-red-400 transition-colors"
+                    >
+                      <X size={12}/>
+                    </button>
+                  </span>
+                ))
+              ) : (
+                <span className="text-sm text-gray-500">無標籤</span>
+              )}
               
               <div className="relative group">
                 <input 
@@ -136,58 +152,62 @@ export const SlideshowView: React.FC<SlideshowViewProps> = ({
                   value={tagInput}
                   onChange={(e) => setTagInput(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter') onAddTag(tagInput);
+                    if (e.key === 'Enter' && tagInput.trim()) {
+                      onAddTag(tagInput.trim());
+                    }
                   }}
-                  placeholder="+ Add Tag"
-                  className="bg-gray-800 border border-gray-600 rounded px-2 py-1 text-sm focus:outline-none focus:border-blue-500 w-32 focus:w-48 transition-all"
+                  placeholder="+ 新增標籤"
+                  className="bg-gray-800 border border-gray-600 rounded px-2 py-1 text-sm focus:outline-none focus:border-blue-500 w-28 focus:w-36 transition-all"
                 />
                 {}
                 {tagInput && (
-                  <div className="absolute bottom-full left-0 w-full bg-gray-800 border border-gray-600 rounded mb-1 max-h-32 overflow-y-auto hidden group-focus-within:block">
-                    {knownTags.filter(t => t.toLowerCase().includes(tagInput.toLowerCase())).map(t => (
-                      <div 
-                        key={t} 
-                        className="px-2 py-1 hover:bg-blue-600 cursor-pointer text-sm"
-                        onClick={() => onAddTag(t)}
-                      >
-                        {t}
+                  <div className="absolute bottom-full left-0 w-full bg-gray-800 border border-gray-600 rounded mb-1 max-h-32 overflow-y-auto z-10">
+                    {knownTags
+                      .filter(t => t.toLowerCase().includes(tagInput.toLowerCase()))
+                      .map(t => (
+                        <div 
+                          key={t} 
+                          className={`px-2 py-1 hover:bg-blue-600 cursor-pointer text-sm ${
+                            folderAllTags.includes(t) ? 'opacity-60' : ''
+                          }`}
+                          onClick={() => onAddTag(t)}
+                          title={folderAllTags.includes(t) ? '此標籤已在當前路徑中' : ''}
+                        >
+                          {t}
+                        </div>
+                      ))}
+                    {knownTags.filter(t => t.toLowerCase().includes(tagInput.toLowerCase())).length === 0 && (
+                      <div className="px-2 py-1 text-sm text-gray-500">
+                        無匹配的標籤
                       </div>
-                    ))}
+                    )}
                   </div>
                 )}
               </div>
             </div>
 
             {}
-            <div className="flex items-center justify-between mt-2">
-              <div className="flex items-center gap-4">
-                <div className="text-sm text-gray-400">
-                  Zoom: {Math.round(slideshow.zoom * 100)}%
-                </div>
-                <div className="text-sm text-gray-400">
-                  Image {slideshow.currentIndex + 1} / {slideshow.playlist.length}
-                </div>
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-3 text-sm text-gray-400">
+                <span>Zoom: {Math.round(slideshow.zoom * 100)}%</span>
+                <span>{slideshow.currentIndex + 1} / {slideshow.playlist.length}</span>
               </div>
 
-              <div className="flex items-center gap-6">
-                 <button onClick={() => onNavigate('prev')} className="p-2 bg-gray-800 rounded-full hover:bg-gray-700"><ArrowLeft /></button>
+              <div className="flex items-center gap-3">
                  <button 
                     onClick={() => setSlideshow(prev => ({...prev, isPaused: false}))}
-                    className="p-4 bg-blue-600 rounded-full hover:bg-blue-500 shadow-lg shadow-blue-900/50"
+                    className="p-2 bg-blue-600 rounded-full hover:bg-blue-500 shadow-lg shadow-blue-900/50"
                  >
-                   <Play fill="white" />
+                   <Play size={14} fill="white" />
                  </button>
-                 <button onClick={() => onNavigate('next')} className="p-2 bg-gray-800 rounded-full hover:bg-gray-700"><ArrowRight /></button>
                  <button 
                    onClick={onToggleFullscreen}
-                   className="p-2 bg-gray-800 rounded-full hover:bg-gray-700"
+                   className="p-1.5 bg-gray-800 rounded-full hover:bg-gray-700"
                    title={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
                  >
-                   {isFullscreen ? <Minimize2 /> : <Maximize2 />}
+                   {isFullscreen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
                  </button>
               </div>
-
-              <div className="w-[100px]"></div> {}
             </div>
 
           </div>
