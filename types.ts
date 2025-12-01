@@ -19,10 +19,10 @@ export interface FolderTags {
  * A set of equivalent tags treated as one unit.
  */
 export interface TagEquivalenceGroup {
-  /** Canonical tag (for display). */
-  representative: string;
-  /** All equivalent tags (including the canonical tag). */
-  equivalents: string[];
+  /** Primary display tag (for display; usually the first element of tagGroup). */
+  idendifyTag: string;
+  /** All equivalent tags (including the primary display tag). */
+  tagGroup: string[];
 }
 
 /**

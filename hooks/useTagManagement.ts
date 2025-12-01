@@ -1,10 +1,11 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, type MutableRefObject } from 'react';
 import { FileNode, FolderTags, GlobalTagsData } from '../types';
 import { loadFolderTags, saveFolderTags } from '../services/fileSystem';
 import {
   getRepresentativeTag,
   getAllEquivalents,
   getRepresentativeTags,
+  updateEquivalenceGroups,
 } from '../utils/tagEquivalence';
 
 /**
@@ -13,7 +14,7 @@ import {
  */
 export const useTagManagement = (
   rootNodes: FileNode[],
-  nodeMap: React.MutableRefObject<Map<string, FileNode>>,
+  nodeMap: MutableRefObject<Map<string, FileNode>>,
   previewNode: FileNode | null
 ) => {
   // ========== Tag state ==========
@@ -32,6 +33,13 @@ export const useTagManagement = (
   const [tagInput, setTagInput] = useState('');
   /** Whether the tag-manager window is open. */
   const [isTagManagerOpen, setIsTagManagerOpen] = useState(false);
+  /** Delete-tag confirmation-dialog state. */
+  const [deleteTagConfirm, setDeleteTagConfirm] = useState<{
+    isOpen: boolean;
+    tag: string;
+    nodeId?: string; // optional: if provided, delete from this specific folder
+    resolve: (result: 'all' | 'local' | 'cancel') => void;
+  } | null>(null);
 
   // ========== Initialize tag data ==========
 
@@ -119,50 +127,122 @@ export const useTagManagement = (
   /**
    * Update the global tag list.
    * Adds a new tag to the known-tag list and saves to local storage and file.
+   * Existing equivalence-group relations are preserved.
    * @param newTag - new tag to add (single tag or array)
    */
   const updateGlobalTags = useCallback(
     async (newTag: string | string[]) => {
       const tagsToAdd = Array.isArray(newTag) ? newTag : [newTag];
-      const newTagsSet = new Set<string>(knownTags);
-      let hasNewTags = false;
+      const trimmedTags = tagsToAdd.map(t => t?.trim()).filter(t => t);
+      
+      if (trimmedTags.length === 0) return;
 
-      for (const tag of tagsToAdd) {
-        const trimmedTag = tag?.trim();
-        if (trimmedTag && !newTagsSet.has(trimmedTag)) {
-          newTagsSet.add(trimmedTag);
-          hasNewTags = true;
+      // if Electron is available, use the full tag-data structure
+      if (window.electron?.loadGlobalTagsData && window.electron?.saveGlobalTagsData) {
+        try {
+          // load the existing tag data
+          let currentData = tagsData;
+          if (!currentData) {
+            currentData = await window.electron.loadGlobalTagsData();
+          }
+          
+          // if no data exists, create an empty data structure
+          if (!currentData) {
+            currentData = {
+              version: 2,
+              tags: [],
+              equivalenceGroups: [],
+              tagToGroupMap: {},
+            };
+          }
+
+          // figure out which tags need to be added (case-sensitive)
+          const existingTagsSet = new Set(currentData.tags);
+          const newTagsToAdd: string[] = [];
+          
+          for (const tag of trimmedTags) {
+            if (!existingTagsSet.has(tag)) {
+              newTagsToAdd.push(tag);
+            }
+          }
+
+          if (newTagsToAdd.length > 0) {
+            // create an equivalence group for each new tag (if it isn't in one already)
+            const updatedGroups = [...currentData.equivalenceGroups];
+            const allTagsSet = new Set(currentData.tags);
+            
+            for (const tag of newTagsToAdd) {
+              // check whether the tag is already in some equivalence group (case-sensitive)
+              const existingGroup = updatedGroups.find(g => 
+                g.tagGroup.some(eq => eq === tag)
+              );
+              
+              if (!existingGroup) {
+                // create a new equivalence group (containing only this tag)
+                updatedGroups.push({
+                  idendifyTag: tag,
+                  tagGroup: [tag],
+                });
+                allTagsSet.add(tag);
+              }
+            }
+
+            // update tag data
+            const updatedData = updateEquivalenceGroups(
+              {
+                ...currentData,
+                tags: Array.from(allTagsSet).sort(),
+              },
+              updatedGroups
+            );
+
+            // save to file
+            await window.electron.saveGlobalTagsData(updatedData);
+            setTagsData(updatedData);
+            
+            // update knownTags (the primary-display-tag list)
+            const representativeTags = updatedData.equivalenceGroups.map(g => g.idendifyTag).sort();
+            setKnownTags(representativeTags);
+            
+            // also save to localStorage (for backward compatibility)
+            localStorage.setItem(
+              'immerseview_global_tags',
+              JSON.stringify(representativeTags)
+            );
+          }
+        } catch (e) {
+          console.error('Failed to update global tags with equivalence groups', e);
+          // fall back to the older method
+          const newTagsSet = new Set<string>(knownTags);
+          for (const tag of trimmedTags) {
+            if (tag && !newTagsSet.has(tag)) {
+              newTagsSet.add(tag);
+            }
+          }
+          const updated = Array.from(newTagsSet).sort();
+          setKnownTags(updated);
+          localStorage.setItem(
+            'immerseview_global_tags',
+            JSON.stringify(updated)
+          );
         }
-      }
-
-      if (hasNewTags) {
+      } else {
+        // Web environment: only update knownTags
+        const newTagsSet = new Set<string>(knownTags);
+        for (const tag of trimmedTags) {
+          if (tag && !newTagsSet.has(tag)) {
+            newTagsSet.add(tag);
+          }
+        }
         const updated = Array.from(newTagsSet).sort();
         setKnownTags(updated);
-
-        // also save to localStorage (for backward compatibility)
         localStorage.setItem(
           'immerseview_global_tags',
           JSON.stringify(updated)
         );
-
-        // save to file (if the Electron environment is available)
-        if (window.electron?.saveGlobalTags) {
-          try {
-            await window.electron.saveGlobalTags(updated);
-            // reload the full tag data to stay in sync
-            if (window.electron?.loadGlobalTagsData) {
-              const data = await window.electron.loadGlobalTagsData();
-              if (data) {
-                setTagsData(data);
-              }
-            }
-          } catch (e) {
-            console.error('Failed to save global tags to file', e);
-          }
-        }
       }
     },
-    [knownTags]
+    [knownTags, tagsData]
   );
 
   /**
@@ -296,18 +376,78 @@ export const useTagManagement = (
       }
 
       // remove from the global tag list
-      // update the global tag list (remove the canonical tag)
-      const tagToRemove = tagsData
-        ? getRepresentativeTag(tag, tagsData.equivalenceGroups)
-        : tag;
-      const newKnownTags = knownTags.filter((t) => t !== tagToRemove);
-      setKnownTags(newKnownTags);
-      localStorage.setItem(
-        'immerseview_global_tags',
-        JSON.stringify(newKnownTags)
-      );
-      if (window.electron?.saveGlobalTags) {
-        await window.electron.saveGlobalTags(newKnownTags);
+      // update the global tag data (remove the entire equivalence group, including idendifyTag and tagGroup)
+      if (tagsData && window.electron?.loadGlobalTagsData && window.electron?.saveGlobalTagsData) {
+        try {
+          // reload the latest tag data
+          const currentTagsData = await window.electron.loadGlobalTagsData();
+          if (currentTagsData) {
+            // find the equivalence group containing the tag
+            const representative = getRepresentativeTag(tag, currentTagsData.equivalenceGroups);
+            const group = currentTagsData.equivalenceGroups.find(
+              (g) => g.idendifyTag === representative
+            );
+
+            if (group) {
+              // when the user chooses "all", remove the entire equivalence group (including idendifyTag and tagGroup)
+              const updatedGroups = currentTagsData.equivalenceGroups.filter(
+                (g) => g.idendifyTag !== representative
+              );
+
+              const updatedData = updateEquivalenceGroups(currentTagsData, updatedGroups);
+              await window.electron.saveGlobalTagsData(updatedData);
+              setTagsData(updatedData);
+              
+              // update knownTags
+              const representativeTags = updatedData.equivalenceGroups.map(g => g.idendifyTag).sort();
+              setKnownTags(representativeTags);
+              localStorage.setItem(
+                'immerseview_global_tags',
+                JSON.stringify(representativeTags)
+              );
+            } else {
+              // tag is not in any equivalence group; only remove it from knownTags
+              const newKnownTags = knownTags.filter((t) => t !== tag);
+              setKnownTags(newKnownTags);
+              localStorage.setItem(
+                'immerseview_global_tags',
+                JSON.stringify(newKnownTags)
+              );
+              if (window.electron?.saveGlobalTags) {
+                await window.electron.saveGlobalTags(newKnownTags);
+              }
+            }
+          }
+        } catch (e) {
+          console.error('Failed to update equivalence groups when removing tag', e);
+          // fall back to the older method
+          const tagToRemove = tagsData
+            ? getRepresentativeTag(tag, tagsData.equivalenceGroups)
+            : tag;
+          const newKnownTags = knownTags.filter((t) => t !== tagToRemove);
+          setKnownTags(newKnownTags);
+          localStorage.setItem(
+            'immerseview_global_tags',
+            JSON.stringify(newKnownTags)
+          );
+          if (window.electron?.saveGlobalTags) {
+            await window.electron.saveGlobalTags(newKnownTags);
+          }
+        }
+      } else {
+        // no equivalence-group data; only remove from knownTags
+        const tagToRemove = tagsData
+          ? getRepresentativeTag(tag, tagsData.equivalenceGroups)
+          : tag;
+        const newKnownTags = knownTags.filter((t) => t !== tagToRemove);
+        setKnownTags(newKnownTags);
+        localStorage.setItem(
+          'immerseview_global_tags',
+          JSON.stringify(newKnownTags)
+        );
+        if (window.electron?.saveGlobalTags) {
+          await window.electron.saveGlobalTags(newKnownTags);
+        }
       }
     },
     [rootNodes, knownTags, previewNode, tagsData]
@@ -321,30 +461,51 @@ export const useTagManagement = (
   const handleDeleteTag = useCallback(
     async (
       tag: string
-    ): Promise<'remove-from-all' | 'remove-from-list' | 'cancel'> => {
-      // step 1: ask whether to remove from every folder
-      const removeFromAll = confirm(
-        `確定要刪除標籤 "${tag}" 嗎？\n\n點擊「確定」將從所有資料夾的標籤檔案中移除此標籤。\n點擊「取消」將只從標籤清單中移除。`
-      );
+    ): Promise<'all' | 'local' | 'cancel'> => {
+      return new Promise((resolve) => {
+        setDeleteTagConfirm({
+          isOpen: true,
+          tag,
+          resolve,
+        });
+      });
+    },
+    []
+  );
 
-      if (removeFromAll) {
-        // user chose to remove from every folder
+  /**
+   * Handle the result of the delete-tag confirmation dialog.
+   * @param result - the user's choice
+   */
+  const handleDeleteTagConfirmResult = useCallback(
+    async (result: 'all' | 'local' | 'cancel') => {
+      if (!deleteTagConfirm) return;
+
+      const { tag, nodeId, resolve } = deleteTagConfirm;
+      setDeleteTagConfirm(null);
+
+      // if nodeId is provided, this came from removeTagFromFolder (context menu)
+      // the resolve function already includes the handling logic; just call it
+      if (nodeId) {
+        await resolve(result);
+        return;
+      }
+
+      // otherwise this came from handleDeleteTag (tag-manager window)
+      if (result === 'all') {
+        // user chose "all": delete from global, this folder, and every imported folder
         await removeTagFromAllFolders(tag);
-        return 'remove-from-all';
+        resolve('all');
+      } else if (result === 'local') {
+        // user chose "local": only remove from this folder, leaving global untouched
+        // but for the tag-manager window this option should not appear (no nodeId is provided)
+        resolve('local');
       } else {
-        // step 2: ask whether to remove only from the list
-        const removeFromList = confirm(
-          `只從標籤清單中移除 "${tag}"，保留在資料夾檔案中？\n\n點擊「確定」將只從清單移除。\n點擊「取消」將取消操作。`
-        );
-
-        if (removeFromList) {
-          return 'remove-from-list';
-        } else {
-          return 'cancel';
-        }
+        // user chose "cancel"
+        resolve('cancel');
       }
     },
-    [removeTagFromAllFolders]
+    [deleteTagConfirm, removeTagFromAllFolders]
   );
 
   /**
@@ -360,14 +521,24 @@ export const useTagManagement = (
       const cleanTag = tag.trim();
       if (!cleanTag) return;
 
-      // if the input is any tag from an equivalence group, convert to the canonical tag
-      let tagToAdd = cleanTag;
-      if (tagsData) {
-        tagToAdd = getRepresentativeTag(cleanTag, tagsData.equivalenceGroups);
+      // update the global tag list (will auto-create an equivalence group if needed)
+      await updateGlobalTags(cleanTag);
+
+      // reload the latest tag data to pick up the correct equivalence-group info
+      let currentTagsData = tagsData;
+      if (window.electron?.loadGlobalTagsData) {
+        const latestData = await window.electron.loadGlobalTagsData();
+        if (latestData) {
+          currentTagsData = latestData;
+          setTagsData(latestData);
+        }
       }
 
-      // update the global tag list
-      await updateGlobalTags(tagToAdd);
+      // if the input is any tag from an equivalence group, convert to the canonical tag
+      let tagToAdd = cleanTag;
+      if (currentTagsData) {
+        tagToAdd = getRepresentativeTag(cleanTag, currentTagsData.equivalenceGroups);
+      }
 
       // ensure tags are loaded
       const folderTags = await ensureFolderTags(node);
@@ -401,56 +572,70 @@ export const useTagManagement = (
    */
   const removeTagFromFolder = useCallback(
     async (nodeId: string, tag: string): Promise<boolean> => {
-      const node = nodeMap.current.get(nodeId);
-      if (!node || node.kind !== 'directory') return false;
-
-      // ensure tags are loaded
-      const folderTags = await ensureFolderTags(node);
-
-      // if the input is any tag from an equivalence group, convert to the canonical tag
-      let tagToRemove = tag;
-      if (tagsData) {
-        tagToRemove = getRepresentativeTag(tag, tagsData.equivalenceGroups);
-      }
-
-      if (!folderTags.tags.includes(tagToRemove)) return false;
-
-      // fetch every equivalent tag
-      const allEquivalents = tagsData
-        ? getAllEquivalents(tagToRemove, tagsData.equivalenceGroups)
-        : [tagToRemove];
-
-      // ask the user whether to also delete from the global tag list
-      const equivText =
-        allEquivalents.length > 1
-          ? `（包含等價標籤：${allEquivalents.join(', ')}）`
-          : '';
-      const removeFromGlobal = confirm(
-        `是否要從全局標籤清單中移除標籤 "${tagToRemove}"${equivText}？\n\n點擊「確定」將從所有目錄和全局清單移除。\n點擊「取消」將只從當前目錄移除。`
-      );
-
-      if (removeFromGlobal) {
-        // the user chose to remove from global; call removeTagFromAllFolders
-        // it also removes the tag from every folder and updates the global list
-        await removeTagFromAllFolders(tagToRemove);
-        return true;
-      } else {
-        // remove every equivalent tag from the current folder only
-        const newFolderTags: FolderTags = {
-          tags: folderTags.tags.filter((t) => !allEquivalents.includes(t)),
-        };
-
-        setFolderTagsCache((prev) => ({ ...prev, [nodeId]: newFolderTags }));
-
-        if (node.handle) {
-          await saveFolderTags(
-            node.handle as FileSystemDirectoryHandle,
-            newFolderTags
-          );
-        } else if (node.path && window.electron?.saveFolderTagsByPath) {
-          await window.electron.saveFolderTagsByPath(node.path, newFolderTags);
+      try {
+        const node = nodeMap.current.get(nodeId);
+        if (!node || node.kind !== 'directory') {
+          return false;
         }
-        return false;
+
+        // ensure tags are loaded
+        const folderTags = await ensureFolderTags(node);
+
+        // if the input is any tag from an equivalence group, convert to the canonical tag
+        let tagToRemove = tag;
+        if (tagsData && tagsData.equivalenceGroups) {
+          tagToRemove = getRepresentativeTag(tag, tagsData.equivalenceGroups);
+        }
+
+        if (!folderTags.tags.includes(tagToRemove)) {
+          return false;
+        }
+
+        // use a dialog to ask the user
+        return new Promise((resolve) => {
+          setDeleteTagConfirm({
+            isOpen: true,
+            tag: tagToRemove,
+            nodeId,
+            resolve: async (result: 'all' | 'local' | 'cancel') => {
+              if (result === 'cancel') {
+                resolve(false);
+                return;
+              }
+
+              // fetch every equivalent tag
+              const allEquivalents = tagsData && tagsData.equivalenceGroups
+                ? getAllEquivalents(tagToRemove, tagsData.equivalenceGroups)
+                : [tagToRemove];
+
+              if (result === 'all') {
+                // user chose "all": remove from every folder and global
+                await removeTagFromAllFolders(tagToRemove);
+                resolve(true);
+              } else {
+                // user chose "local": only remove from the current folder
+                const newFolderTags: FolderTags = {
+                  tags: folderTags.tags.filter((t) => !allEquivalents.includes(t)),
+                };
+
+                setFolderTagsCache((prev) => ({ ...prev, [nodeId]: newFolderTags }));
+
+                if (node.handle) {
+                  await saveFolderTags(
+                    node.handle as FileSystemDirectoryHandle,
+                    newFolderTags
+                  );
+                } else if (node.path && window.electron?.saveFolderTagsByPath) {
+                  await window.electron.saveFolderTagsByPath(node.path, newFolderTags);
+                }
+                resolve(false);
+              }
+            },
+          });
+        });
+      } catch (error) {
+        console.error("[useTagManagement] removeTagFromFolder 發生錯誤", { error, nodeId, tag });
+        throw error;
       }
     },
     [ensureFolderTags, removeTagFromAllFolders, tagsData, nodeMap]
@@ -475,6 +660,7 @@ export const useTagManagement = (
 
       // if oldTag is any tag in an equivalence group, fetch all equivalents
       let oldTagsToReplace = [oldTag];
+      let oldGroup: { idendifyTag: string; tagGroup: string[] } | null = null;
       if (tagsData) {
         const oldRepresentative = getRepresentativeTag(
           oldTag,
@@ -484,6 +670,10 @@ export const useTagManagement = (
           oldRepresentative,
           tagsData.equivalenceGroups
         );
+        // find the equivalence group containing oldTag
+        oldGroup = tagsData.equivalenceGroups.find(
+          (g) => g.idendifyTag === oldRepresentative
+        ) || null;
       }
 
       // check whether any old tag still exists
@@ -492,17 +682,166 @@ export const useTagManagement = (
       );
       if (!hasAnyOldTag) return;
 
-      // if newTag is any tag in an equivalence group, convert to the canonical tag
+      // check whether newTag is in the equivalence group (including equivalents)
       let tagToAdd = cleanNewTag;
+      let newTagExistsInGlobal = false;
+      let newTagGroup: { idendifyTag: string; tagGroup: string[] } | null = null;
+      
       if (tagsData) {
-        tagToAdd = getRepresentativeTag(cleanNewTag, tagsData.equivalenceGroups);
+        // check whether newTag already exists in the equivalence group
+        const newTagRepresentative = getRepresentativeTag(
+          cleanNewTag,
+          tagsData.equivalenceGroups
+        );
+        
+        // if the canonical tag differs from newTag, newTag already exists in the equivalence group
+        if (newTagRepresentative !== cleanNewTag) {
+          // newTag is already in the equivalence group; use the canonical tag
+          tagToAdd = newTagRepresentative;
+          newTagExistsInGlobal = true;
+          // find the equivalence group containing newTag
+          newTagGroup = tagsData.equivalenceGroups.find(
+            (g) => g.idendifyTag === newTagRepresentative
+          ) || null;
+        } else {
+          // newTag is not in any equivalence group; check whether it's in knownTags
+          if (knownTags.includes(cleanNewTag)) {
+            newTagExistsInGlobal = true;
+          }
+        }
+      } else {
+        // no equivalence-group data; check only knownTags
+        if (knownTags.includes(cleanNewTag)) {
+          newTagExistsInGlobal = true;
+        }
       }
 
-      // replace every equivalent tag with the new canonical tag
+      // if oldTag is in the equivalence group, update the group
+      let updatedTagsData = tagsData;
+      if (oldGroup && tagsData && window.electron?.loadGlobalTagsData && window.electron?.saveGlobalTagsData) {
+        try {
+          // reload the latest tag data
+          const currentTagsData = await window.electron.loadGlobalTagsData();
+          if (currentTagsData) {
+            // find the equivalence group containing oldTag (using the latest data)
+            const currentOldRepresentative = getRepresentativeTag(
+              oldTag,
+              currentTagsData.equivalenceGroups
+            );
+            const currentOldGroup = currentTagsData.equivalenceGroups.find(
+              (g) => g.idendifyTag === currentOldRepresentative
+            );
+
+            if (currentOldGroup) {
+              // if newTag is already in the same equivalence group, no group update is needed
+              if (currentOldGroup.tagGroup.includes(cleanNewTag)) {
+                // newTag is already in the equivalence group; use the canonical tag
+                tagToAdd = currentOldGroup.idendifyTag;
+              } else {
+                // if newTag is in another equivalence group, merge the two groups
+                const currentNewRepresentative = getRepresentativeTag(
+                  cleanNewTag,
+                  currentTagsData.equivalenceGroups
+                );
+                const currentNewGroup = currentTagsData.equivalenceGroups.find(
+                  (g) => g.idendifyTag === currentNewRepresentative
+                );
+
+                if (currentNewGroup && currentNewGroup.idendifyTag !== currentOldGroup.idendifyTag) {
+                  // merge two equivalence groups: add every tag from newTag's group into oldTag's group
+                  const mergedTagGroup = [
+                    ...new Set([
+                      ...currentOldGroup.tagGroup.filter((t) => t !== oldTag), // remove oldTag
+                      ...currentNewGroup.tagGroup, // add every tag from newTag's group
+                      cleanNewTag, // ensure newTag is in the list
+                    ]),
+                  ];
+                  
+                  // update the equivalence group: remove oldTag, add every tag from newTag's group
+                  const updatedGroups = currentTagsData.equivalenceGroups
+                    .filter((g) => g.idendifyTag !== currentOldGroup.idendifyTag && g.idendifyTag !== currentNewGroup.idendifyTag)
+                    .concat({
+                      idendifyTag: currentOldGroup.idendifyTag, // keep the previous primary display tag
+                      tagGroup: mergedTagGroup,
+                    });
+
+                  const updatedData = updateEquivalenceGroups(currentTagsData, updatedGroups);
+                  await window.electron.saveGlobalTagsData(updatedData);
+                  setTagsData(updatedData);
+                  updatedTagsData = updatedData;
+                  
+                  // use the canonical tag
+                  tagToAdd = currentOldGroup.idendifyTag;
+                } else {
+                  // newTag is not in any equivalence group; add newTag to oldTag's group
+                  const updatedTagGroup = [
+                    ...currentOldGroup.tagGroup.filter((t) => t !== oldTag), // remove oldTag
+                    cleanNewTag, // add newTag
+                  ];
+                  
+                  const updatedGroups = currentTagsData.equivalenceGroups.map((g) =>
+                    g.idendifyTag === currentOldGroup.idendifyTag
+                      ? { ...g, tagGroup: updatedTagGroup }
+                      : g
+                  );
+
+                  const updatedData = updateEquivalenceGroups(currentTagsData, updatedGroups);
+                  await window.electron.saveGlobalTagsData(updatedData);
+                  setTagsData(updatedData);
+                  updatedTagsData = updatedData;
+                  
+                  // use the canonical tag
+                  tagToAdd = currentOldGroup.idendifyTag;
+                }
+              }
+              newTagExistsInGlobal = true;
+            }
+          }
+        } catch (e) {
+          console.error('Failed to update equivalence groups', e);
+        }
+      }
+
+      // if newTag does not exist in global tags, add it
+      if (!newTagExistsInGlobal) {
+        await updateGlobalTags(cleanNewTag);
+        // reload tag data
+        if (window.electron?.loadGlobalTagsData) {
+          const latestTagsData = await window.electron.loadGlobalTagsData();
+          if (latestTagsData) {
+            updatedTagsData = latestTagsData;
+            setTagsData(latestTagsData);
+          }
+        }
+      }
+
+      // recompute tagToAdd using the updated tag data
+      if (updatedTagsData) {
+        const finalTagToAddRepresentative = getRepresentativeTag(
+          cleanNewTag,
+          updatedTagsData.equivalenceGroups
+        );
+        tagToAdd = finalTagToAddRepresentative;
+      }
+
+      // oldTagsToReplace must reflect every equivalent tag before the group update
+      // so that tags in the folder are replaced correctly
+      // ensure oldTag itself is in oldTagsToReplace (even if it's no longer in the equivalence group)
+      if (!oldTagsToReplace.includes(oldTag)) {
+        oldTagsToReplace = [oldTag, ...oldTagsToReplace];
+      }
+
+      // replace every equivalent tag with the new one (use the canonical tag if it's an equivalent)
+      // remove every old equivalent tag from the folder and add the new canonical tag
+      const tagsAfterRemove = folderTags.tags.filter((t) => !oldTagsToReplace.includes(t));
+      
+      // if tagToAdd is not in the post-removal list, add it
+      const finalTags = tagsAfterRemove.includes(tagToAdd) 
+        ? tagsAfterRemove 
+        : [...tagsAfterRemove, tagToAdd];
+      
       const newFolderTags: FolderTags = {
-        tags: folderTags.tags
-          .filter((t) => !oldTagsToReplace.includes(t)) // remove every old equivalent tag
-          .concat(tagToAdd) // add the new canonical tag
+        tags: finalTags
           .filter((t, index, arr) => arr.indexOf(t) === index) // dedupe
           .sort(),
       };
@@ -516,11 +855,6 @@ export const useTagManagement = (
         );
       } else if (node.path && window.electron?.saveFolderTagsByPath) {
         await window.electron.saveFolderTagsByPath(node.path, newFolderTags);
-      }
-
-      // if the new tag name differs from the old one and is not already in the global tag list, add it
-      if (tagToAdd !== oldTag && !knownTags.includes(tagToAdd)) {
-        await updateGlobalTags(tagToAdd);
       }
     },
     [ensureFolderTags, knownTags, updateGlobalTags, tagsData, nodeMap]
@@ -582,6 +916,88 @@ export const useTagManagement = (
     }
   }, []);
 
+  /**
+   * Sync-update a tag across all folders (when idendifyTag changes).
+   * @param oldIdendifyTag - previous primary display tag
+   * @param newIdendifyTag - new primary display tag
+   * @param tagGroup - all tags in the group
+   */
+  const syncTagToAllFolders = useCallback(
+    async (
+      oldIdendifyTag: string,
+      newIdendifyTag: string,
+      tagGroup: string[]
+    ) => {
+      // recursively process every directory node
+      const processNode = async (node: FileNode): Promise<void> => {
+        if (node.kind === 'directory') {
+          let folderTags: FolderTags = { tags: [] };
+
+          // read the folder's tags
+          if (node.handle) {
+            folderTags = await loadFolderTags(
+              node.handle as FileSystemDirectoryHandle
+            );
+          } else if (node.path && window.electron?.loadFolderTagsByPath) {
+            folderTags = await window.electron.loadFolderTagsByPath(node.path);
+          }
+
+          // check whether it contains any tag in this tag group
+          const hasAnyTag = tagGroup.some((tag) =>
+            folderTags.tags.includes(tag)
+          );
+
+          if (hasAnyTag) {
+            // replace every equivalent tag with the new idendifyTag
+            const updatedTags = folderTags.tags
+              .map((tag) => (tagGroup.includes(tag) ? newIdendifyTag : tag))
+              .filter((tag, index, arr) => arr.indexOf(tag) === index) // dedupe
+              .sort();
+
+            const newFolderTags: FolderTags = { tags: updatedTags };
+
+            // save the tag file
+            if (node.handle) {
+              await saveFolderTags(
+                node.handle as FileSystemDirectoryHandle,
+                newFolderTags
+              );
+            } else if (node.path && window.electron?.saveFolderTagsByPath) {
+              await window.electron.saveFolderTagsByPath(
+                node.path,
+                newFolderTags
+              );
+            }
+
+            // update the cache
+            setFolderTagsCache((prev) => ({
+              ...prev,
+              [node.id]: newFolderTags,
+            }));
+
+            // if the currently previewed file is in this folder, refresh the current tags
+            if (previewNode && previewNode.parentId === node.id) {
+              setCurrentTags(newFolderTags.tags);
+            }
+          }
+
+          // recursively process children
+          if (node.children) {
+            for (const child of node.children) {
+              await processNode(child);
+            }
+          }
+        }
+      };
+
+      // process every root node
+      for (const rootNode of rootNodes) {
+        await processNode(rootNode);
+      }
+    },
+    [rootNodes, previewNode, setCurrentTags]
+  );
+
   return {
     // state
     currentTags,
@@ -592,16 +1008,19 @@ export const useTagManagement = (
     tagInput,
     setTagInput,
     isTagManagerOpen,
+    deleteTagConfirm,
     // function
     updateGlobalTags,
     collectAllTagsFromNode,
     ensureFolderTags,
     removeTagFromAllFolders,
     handleDeleteTag,
+    handleDeleteTagConfirmResult,
     addTagToFolder,
     removeTagFromFolder,
     editTagInFolder,
     batchAddTag,
+    syncTagToAllFolders,
     openTagManager,
     closeTagManager,
     handleTagsUpdated,

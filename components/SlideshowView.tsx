@@ -1,7 +1,15 @@
-import React, { useMemo } from 'react';
-import { FileNode, SlideShowState, GlobalTagsData } from '../types';
-import { Play, ArrowLeft, ArrowRight, Maximize2, Minimize2, X, Tag as TagIcon } from 'lucide-react';
-import { findMatchingRepresentatives } from '../utils/tagEquivalence';
+import React, { useMemo } from "react";
+import { FileNode, SlideShowState, GlobalTagsData } from "../types";
+import {
+  Play,
+  ArrowLeft,
+  ArrowRight,
+  Maximize2,
+  Minimize2,
+  X,
+  Tag as TagIcon,
+} from "lucide-react";
+import { findMatchingRepresentatives } from "../utils/tagEquivalence";
 
 /**
  * Props for SlideshowView.
@@ -38,7 +46,7 @@ interface SlideshowViewProps {
   /** Stop playback. */
   onStop: () => void;
   /** Navigate to the previous/next image. */
-  onNavigate: (direction: 'next' | 'prev') => void;
+  onNavigate: (direction: "next" | "prev") => void;
   /** Toggle fullscreen. */
   onToggleFullscreen: () => void;
   /** Add a tag to the current folder. */
@@ -76,54 +84,65 @@ export const SlideshowView: React.FC<SlideshowViewProps> = ({
   onAddTag,
   onRemoveTag,
   onRemoveTagFromFolder,
-  onResume
+  onResume,
 }) => {
   // filter autocomplete suggestions (supports fuzzy search)
   const suggestions = useMemo(() => {
     if (!tagInput.trim()) return [];
-    
+
     // if full tag data is available, use fuzzy search
     if (tagsData && tagsData.equivalenceGroups.length > 0) {
-      const matched = findMatchingRepresentatives(tagInput, tagsData.equivalenceGroups);
-      return matched.filter(t => !folderAllTags.includes(t));
+      const matched = findMatchingRepresentatives(
+        tagInput,
+        tagsData.equivalenceGroups
+      );
+      return matched.filter((t) => !folderAllTags.includes(t));
     }
-    
+
     // otherwise use simple substring matching
-    return knownTags.filter(t => 
-      t.toLowerCase().includes(tagInput.toLowerCase()) &&
-      !folderAllTags.includes(t)
+    return knownTags.filter(
+      (t) =>
+        t.toLowerCase().includes(tagInput.toLowerCase()) &&
+        !folderAllTags.includes(t)
     );
   }, [tagInput, knownTags, tagsData, folderAllTags]);
   return (
     <div
       className="fixed inset-0 bg-black flex items-center justify-center z-50 overflow-hidden"
-      onMouseDown={onMouseDown}
+      onMouseDown={(e) => {
+        // if the click landed on an interactive element (input, button, etc.), skip the main container's mouse handler
+        const target = e.target as HTMLElement;
+        if (target.closest("input, textarea, button, select, [data-dialog]")) {
+          return;
+        }
+        onMouseDown(e);
+      }}
       onContextMenu={(event) => event.preventDefault()}
     >
       {}
       {previewSrc && (
-        <img 
-          src={previewSrc} 
+        <img
+          src={previewSrc}
           alt="Slideshow"
           className="transition-transform duration-300 ease-out cursor-pointer"
-          style={{ 
-            maxWidth: '100%', 
-            maxHeight: '100%', 
-            objectFit: 'contain',
-            transform: `scale(${slideshow.zoom})`
+          style={{
+            maxWidth: "100%",
+            maxHeight: "100%",
+            objectFit: "contain",
+            transform: `scale(${slideshow.zoom})`,
           }}
           onClick={slideshow.isPaused ? onResume : undefined}
         />
       )}
-      
+
       {}
       <div className="absolute bottom-0 left-0 right-0 h-1 bg-gray-800">
-        <div 
+        <div
           className="h-full bg-white transition-all duration-300"
           style={{ width: `${progress * 100}%` }}
         />
       </div>
-      
+
       {}
       {countdown !== null && (
         <div className="absolute bottom-4 right-4 text-white text-6xl font-bold opacity-50 pointer-events-none">
@@ -135,17 +154,20 @@ export const SlideshowView: React.FC<SlideshowViewProps> = ({
       {slideshow.isPaused && (
         <div
           className="absolute inset-x-0 bottom-0 bg-gray-900/90 text-white p-3 backdrop-blur-sm border-t border-gray-700"
-          style={{ pointerEvents: 'auto' }}
+          style={{ pointerEvents: "auto" }}
           onMouseDown={(event) => event.stopPropagation()}
           onClick={(event) => event.stopPropagation()}
         >
           <div className="max-w-4xl mx-auto flex flex-col gap-2">
-            
             {}
             <div className="flex justify-between items-start">
               <div className="flex-1 min-w-0">
-                 <h2 className="text-base font-bold truncate">{previewNode?.name}</h2>
-                 <p className="text-gray-400 text-sm font-mono truncate">{previewNode?.parentId}</p>
+                <h2 className="text-base font-bold truncate">
+                  {previewNode?.name}
+                </h2>
+                <p className="text-gray-400 text-sm font-mono truncate">
+                  {previewNode?.parentId}
+                </p>
               </div>
             </div>
 
@@ -153,58 +175,64 @@ export const SlideshowView: React.FC<SlideshowViewProps> = ({
             <div className="flex flex-wrap gap-1.5 items-center">
               <TagIcon size={16} className="text-yellow-500 shrink-0" />
               {folderAllTags.length > 0 ? (
-                folderAllTags.map(tag => (
-                  <span key={tag} className="bg-gray-700 px-2 py-1 rounded text-sm flex items-center gap-1">
+                folderAllTags.map((tag) => (
+                  <span
+                    key={tag}
+                    className="bg-gray-700 px-2 py-1 rounded text-sm flex items-center gap-1"
+                  >
                     {tag}
-                    <button 
-                      onClick={() => onRemoveTagFromFolder(tag)} 
+                    <button
+                      onClick={() => onRemoveTagFromFolder(tag)}
                       className="hover:text-red-400 transition-colors"
                     >
-                      <X size={12}/>
+                      <X size={12} />
                     </button>
                   </span>
                 ))
               ) : (
                 <span className="text-sm text-gray-500">無標籤</span>
               )}
-              
+
               <div className="relative group">
-                <input 
-                  type="text" 
+                <input
+                  type="text"
                   value={tagInput}
                   onChange={(e) => setTagInput(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter' && tagInput.trim()) {
+                    if (e.key === "Enter" && tagInput.trim()) {
                       onAddTag(tagInput.trim());
-                    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+                    } else if (
+                      e.key === "ArrowLeft" ||
+                      e.key === "ArrowRight" ||
+                      e.key === "ArrowUp" ||
+                      e.key === "ArrowDown"
+                    ) {
                       // stop arrow-key events from bubbling
                       e.stopPropagation();
                     }
                   }}
                   onMouseDown={(e) => {
+                    // only stop propagation; do not prevent default (allow the browser to handle focus)
                     e.stopPropagation();
-                    // ensure the input can gain focus
-                    if (e.target instanceof HTMLInputElement && document.activeElement !== e.target) {
-                      e.target.focus();
-                    }
                   }}
                   onClick={(e) => {
+                    // only stop propagation; do not prevent default
                     e.stopPropagation();
-                    // ensure the input can gain focus
-                    if (e.target instanceof HTMLInputElement && document.activeElement !== e.target) {
-                      e.target.focus();
-                    }
+                  }}
+                  onFocus={(e) => {
+                    // stop focus events from bubbling
+                    e.stopPropagation();
                   }}
                   placeholder="+ 新增標籤"
                   className="bg-gray-800 border border-gray-600 rounded px-2 py-1 text-sm focus:outline-none focus:border-blue-500 w-28 focus:w-36 transition-all"
-                  style={{ pointerEvents: 'auto' }}
+                  style={{ pointerEvents: "auto" }}
                 />
                 {}
                 {tagInput && suggestions.length > 0 && (
                   <div className="absolute bottom-full left-0 w-full bg-gray-800 border border-gray-600 rounded mb-1 max-h-32 overflow-y-auto z-10">
-                    {suggestions.map(t => (
-                      <div 
-                        key={t} 
+                    {suggestions.map((t) => (
+                      <div
+                        key={t}
                         className="px-2 py-1 hover:bg-blue-600 cursor-pointer text-sm"
                         onClick={() => onAddTag(t)}
                         title="點擊添加標籤"
@@ -226,30 +254,36 @@ export const SlideshowView: React.FC<SlideshowViewProps> = ({
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-3 text-sm text-gray-400">
                 <span>Zoom: {Math.round(slideshow.zoom * 100)}%</span>
-                <span>{slideshow.currentIndex + 1} / {slideshow.playlist.length}</span>
+                <span>
+                  {slideshow.currentIndex + 1} / {slideshow.playlist.length}
+                </span>
               </div>
 
               <div className="flex items-center gap-3">
-                 <button 
-                    onClick={() => setSlideshow(prev => ({...prev, isPaused: false}))}
-                    className="p-2 bg-blue-600 rounded-full hover:bg-blue-500 shadow-lg shadow-blue-900/50"
-                 >
-                   <Play size={14} fill="white" />
-                 </button>
-                 <button 
-                   onClick={onToggleFullscreen}
-                   className="p-1.5 bg-gray-800 rounded-full hover:bg-gray-700"
-                   title={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
-                 >
-                   {isFullscreen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
-                 </button>
+                <button
+                  onClick={() =>
+                    setSlideshow((prev) => ({ ...prev, isPaused: false }))
+                  }
+                  className="p-2 bg-blue-600 rounded-full hover:bg-blue-500 shadow-lg shadow-blue-900/50"
+                >
+                  <Play size={14} fill="white" />
+                </button>
+                <button
+                  onClick={onToggleFullscreen}
+                  className="p-1.5 bg-gray-800 rounded-full hover:bg-gray-700"
+                  title={isFullscreen ? "Exit Fullscreen" : "Enter Fullscreen"}
+                >
+                  {isFullscreen ? (
+                    <Minimize2 size={16} />
+                  ) : (
+                    <Maximize2 size={16} />
+                  )}
+                </button>
               </div>
             </div>
-
           </div>
         </div>
       )}
     </div>
   );
 };
-

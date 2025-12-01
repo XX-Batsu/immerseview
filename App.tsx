@@ -7,6 +7,7 @@ import {
 import { SlideshowView } from "./components/SlideshowView";
 import { BrowsingView } from "./components/BrowsingView";
 import { TagManagerView } from "./components/TagManagerView";
+import { DeleteTagConfirmDialog } from "./components/DeleteTagConfirmDialog";
 import { useFullscreen } from "./hooks/useFullscreen";
 import { useFileNavigation } from "./hooks/useFileNavigation";
 import { useTagManagement } from "./hooks/useTagManagement";
@@ -202,6 +203,9 @@ export default function App() {
     editTagInFolder, // edit a tag in a folder
     batchAddTag, // bulk-add tags
     handleDeleteTag, // handle tag deletion
+    deleteTagConfirm, // delete-tag confirmation-dialog state
+    handleDeleteTagConfirmResult, // handle the delete-tag confirmation result
+    syncTagToAllFolders, // sync the tag to every folder
     ensureFolderTags, // ensure folder tags are loaded
     setCurrentTags, // set the current tags
   } = tagManagement;
@@ -411,16 +415,13 @@ export default function App() {
       const isDialogOpen =
         target instanceof Element &&
         (target.closest('[data-dialog="tag-edit"]') ||
-          target.closest('[data-dialog="tag-manager"]'));
+          target.closest('[data-dialog="tag-manager"]') ||
+          target.closest('[data-dialog-content="tag-edit"]') ||
+          target.closest('[data-dialog-content="tag-manager"]'));
 
-      // if a dialog is open and an arrow key is pressed, skip (let the dialog handle it)
-      if (
-        isDialogOpen &&
-        (e.key === "ArrowLeft" ||
-          e.key === "ArrowRight" ||
-          e.key === "ArrowUp" ||
-          e.key === "ArrowDown")
-      ) {
+      // if a dialog is open, skip all keyboard handling entirely (let the dialog handle it)
+      if (isDialogOpen) {
+        // only handle ESC to close the dialog (the dialog handles this itself; nothing needed here)
         return;
       }
 
@@ -726,7 +727,15 @@ export default function App() {
         onClose={closeTagManager}
         onDeleteTag={handleDeleteTag}
         onTagsUpdated={handleTagsUpdated}
+        syncTagToAllFolders={syncTagToAllFolders}
       />
+      {deleteTagConfirm && (
+        <DeleteTagConfirmDialog
+          isOpen={deleteTagConfirm.isOpen}
+          tag={deleteTagConfirm.tag}
+          onResult={handleDeleteTagConfirmResult}
+        />
+      )}
     </>
   );
 }

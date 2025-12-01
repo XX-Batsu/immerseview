@@ -73,7 +73,9 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
       // check whether the click was on a dialog (TagEditDialog or TagManagerView)
       const isDialogClick = target instanceof Element && 
         (target.closest('[data-dialog="tag-edit"]') || 
-         target.closest('[data-dialog="tag-manager"]'));
+         target.closest('[data-dialog="tag-manager"]') ||
+         target.closest('[data-dialog-content="tag-edit"]') ||
+         target.closest('[data-dialog-content="tag-manager"]'));
       
       if (isDialogClick) {
         // click landed on a dialog — don't close the ContextMenu (let the dialog handle it)

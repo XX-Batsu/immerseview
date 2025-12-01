@@ -1,18 +1,18 @@
 import { TagEquivalenceGroup, GlobalTagsData } from '../types';
 
 /**
- * Get a tag's canonical tag.
+ * Get a tag's primary display tag.
  * @param tag - tag to look up
  * @param groups - equivalence-group list
- * @returns canonical tag; if not found, returns the original tag
+ * @returns primary display tag; if not found, returns the original tag
  */
 export function getRepresentativeTag(
   tag: string,
   groups: TagEquivalenceGroup[]
 ): string {
   for (const group of groups) {
-    if (group.equivalents.includes(tag)) {
-      return group.representative;
+    if (group.tagGroup.includes(tag)) {
+      return group.idendifyTag;
     }
   }
   return tag; // if no equivalence group is found, return the original tag
@@ -29,18 +29,18 @@ export function getAllEquivalents(
   groups: TagEquivalenceGroup[]
 ): string[] {
   for (const group of groups) {
-    if (group.equivalents.includes(tag)) {
-      return [...group.equivalents];
+    if (group.tagGroup.includes(tag)) {
+      return [...group.tagGroup];
     }
   }
   return [tag]; // if no equivalence group is found, return an array containing just this tag
 }
 
 /**
- * Fuzzy search across all equivalent tags; returns canonical tags.
+ * Fuzzy search across all equivalent tags; returns primary display tags.
  * @param query - search query string
  * @param groups - equivalence-group list
- * @returns array of matching canonical tags
+ * @returns array of matching primary display tags
  */
 export function findMatchingRepresentatives(
   query: string,
@@ -51,11 +51,11 @@ export function findMatchingRepresentatives(
 
   for (const group of groups) {
     // check whether any equivalent tag matches the query
-    const hasMatch = group.equivalents.some(
+    const hasMatch = group.tagGroup.some(
       (tag) => tag.toLowerCase().includes(queryLower)
     );
     if (hasMatch) {
-      matchedRepresentatives.add(group.representative);
+      matchedRepresentatives.add(group.idendifyTag);
     }
   }
 
@@ -90,18 +90,18 @@ export function expandTagsWithEquivalents(
 export function validateEquivalenceGroup(
   group: TagEquivalenceGroup
 ): boolean {
-  if (!group.representative || !Array.isArray(group.equivalents)) {
+  if (!group.idendifyTag || !Array.isArray(group.tagGroup)) {
     return false;
   }
-  if (group.equivalents.length === 0) {
+  if (group.tagGroup.length === 0) {
     return false;
   }
-  // the canonical tag must be in the equivalent-tag list
-  if (!group.equivalents.includes(group.representative)) {
+  // the primary display tag must be in the equivalent-tag list
+  if (!group.tagGroup.includes(group.idendifyTag)) {
     return false;
   }
   // every tag must be non-empty
-  if (group.equivalents.some((tag) => !tag || tag.trim() === '')) {
+  if (group.tagGroup.some((tag) => !tag || tag.trim() === '')) {
     return false;
   }
   return true;
@@ -112,29 +112,29 @@ export function validateEquivalenceGroup(
  * Supported formats:
  * - pkmTAG=寶可夢TAG=pocketmonTAG (equals-separated)
  * - pkmTAG,寶可夢TAG,pocketmonTAG (comma-separated)
- * - *pkmTAG=寶可夢TAG=pocketmonTAG (* marks the canonical tag)
+ * - *pkmTAG=寶可夢TAG=pocketmonTAG (* marks the primary display tag)
  * @param input - input string
  * @returns the parsed equivalence group, or null if parsing failed
  */
 export function parseEquivalenceInput(input: string): {
-  representative: string;
-  equivalents: string[];
+  idendifyTag: string;
+  tagGroup: string[];
 } | null {
   const trimmed = input.trim();
   if (!trimmed) {
     return null;
   }
 
-  // check whether a * marker designates the canonical tag
-  let representativeIndex = 0;
+  // check whether a * marker designates the primary display tag
+  let idendifyTagIndex = 0;
   let cleanInput = trimmed;
 
   if (trimmed.startsWith('*')) {
     cleanInput = trimmed.substring(1).trim();
-    // take the first tag after the first delimiter as the canonical tag
+    // take the first tag after the first delimiter as the primary display tag
     const firstSeparator = cleanInput.match(/[=,]/);
     if (firstSeparator) {
-      representativeIndex = 0;
+      idendifyTagIndex = 0;
     }
   }
 
@@ -148,22 +148,22 @@ export function parseEquivalenceInput(input: string): {
     return null;
   }
 
-  // if a * marker is present, the first tag is the canonical one
+  // if a * marker is present, the first tag is the primary display tag
   if (trimmed.startsWith('*')) {
-    representativeIndex = 0;
+    idendifyTagIndex = 0;
   }
 
-  // make sure representativeIndex is valid
-  if (representativeIndex < 0 || representativeIndex >= tags.length) {
-    representativeIndex = 0;
+  // ensure idendifyTagIndex is valid
+  if (idendifyTagIndex < 0 || idendifyTagIndex >= tags.length) {
+    idendifyTagIndex = 0;
   }
 
-  const representative = tags[representativeIndex];
-  const equivalents = Array.from(new Set(tags)); // dedupe
+  const idendifyTag = tags[idendifyTagIndex];
+  const tagGroup = Array.from(new Set(tags)); // dedupe
 
   return {
-    representative,
-    equivalents,
+    idendifyTag,
+    tagGroup,
   };
 }
 
@@ -173,10 +173,10 @@ export function parseEquivalenceInput(input: string): {
  * @returns data in the new format
  */
 export function migrateToNewFormat(oldTags: string[]): GlobalTagsData {
-  // each tag forms its own group, acting as its own canonical
+  // each tag forms its own group, acting as its own primary display tag
   const equivalenceGroups: TagEquivalenceGroup[] = oldTags.map((tag) => ({
-    representative: tag,
-    equivalents: [tag],
+    idendifyTag: tag,
+    tagGroup: [tag],
   }));
 
   const tagToGroupMap: Record<string, string> = {};
@@ -193,16 +193,16 @@ export function migrateToNewFormat(oldTags: string[]): GlobalTagsData {
 }
 
 /**
- * Extract the list of canonical tags from the new format (for backward compatibility).
+ * Extract the list of primary display tags from the new format (for backward compatibility).
  * @param data - data in the new format
- * @returns canonical-tag list
+ * @returns primary-display-tag list
  */
 export function getRepresentativeTags(data: GlobalTagsData): string[] {
-  return data.equivalenceGroups.map((group) => group.representative);
+  return data.equivalenceGroups.map((group) => group.idendifyTag);
 }
 
 /**
- * Build a tag -> canonical-tag map.
+ * Build a tag -> primary-display-tag map.
  * @param groups - equivalence-group list
  * @returns map object
  */
@@ -211,8 +211,8 @@ export function buildTagToGroupMap(
 ): Record<string, string> {
   const map: Record<string, string> = {};
   for (const group of groups) {
-    for (const tag of group.equivalents) {
-      map[tag] = group.representative;
+    for (const tag of group.tagGroup) {
+      map[tag] = group.idendifyTag;
     }
   }
   return map;
@@ -231,7 +231,7 @@ export function updateEquivalenceGroups(
   // collect every tag (flattened)
   const allTags = new Set<string>();
   updatedGroups.forEach((group) => {
-    group.equivalents.forEach((tag) => allTags.add(tag));
+    group.tagGroup.forEach((tag) => allTags.add(tag));
   });
 
   // build the map

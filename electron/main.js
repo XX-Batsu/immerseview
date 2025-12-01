@@ -198,9 +198,9 @@ ipcMain.handle('load-global-tags', async () => {
       return parsed.tags;
     }
     
-    // new format: return the list of canonical tags
+    // new format: return the list of primary display tags
     if (parsed?.equivalenceGroups && Array.isArray(parsed.equivalenceGroups)) {
-      return parsed.equivalenceGroups.map(group => group.representative);
+      return parsed.equivalenceGroups.map(group => group.idendifyTag);
     }
     
     return [];
@@ -221,8 +221,8 @@ ipcMain.handle('load-global-tags-data', async () => {
     if (parsed?.tags && Array.isArray(parsed.tags) && !parsed.equivalenceGroups) {
       // each tag forms its own group
       const equivalenceGroups = parsed.tags.map(tag => ({
-        representative: tag,
-        equivalents: [tag]
+        idendifyTag: tag,
+        tagGroup: [tag]
       }));
       const tagToGroupMap = {};
       parsed.tags.forEach(tag => {
@@ -253,8 +253,8 @@ ipcMain.handle('save-global-tags', async (_event, tags) => {
     if (Array.isArray(tags)) {
       // each tag forms its own group
       const equivalenceGroups = tags.map(tag => ({
-        representative: tag,
-        equivalents: [tag]
+        idendifyTag: tag,
+        tagGroup: [tag]
       }));
       const tagToGroupMap = {};
       tags.forEach(tag => {

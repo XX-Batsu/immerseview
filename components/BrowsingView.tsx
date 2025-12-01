@@ -1,5 +1,17 @@
-import React, { useState, useCallback, useMemo, useRef, useEffect } from "react";
-import { FileNode, AppConfig, SlideShowState, FolderTags, GlobalTagsData } from "../types";
+import React, {
+  useState,
+  useCallback,
+  useMemo,
+  useRef,
+  useEffect,
+} from "react";
+import {
+  FileNode,
+  AppConfig,
+  SlideShowState,
+  FolderTags,
+  GlobalTagsData,
+} from "../types";
 import { TreeNode } from "./TreeNode";
 import { ContextMenu, MenuItem } from "./ContextMenu";
 import { TagEditDialog } from "./TagEditDialog";
@@ -15,7 +27,10 @@ import {
   Tag,
   Search,
 } from "lucide-react";
-import { shouldShowNode, generateSearchSuggestions } from "../utils/searchUtils";
+import {
+  shouldShowNode,
+  generateSearchSuggestions,
+} from "../utils/searchUtils";
 
 /**
  * Props for BrowsingView.
@@ -148,9 +163,9 @@ export const BrowsingView: React.FC<BrowsingViewProps> = ({
   onRemoveNode,
   onDeleteFile,
   onOpenTagManager,
-        knownTags,
-        tagsData,
-        folderTagsCache,
+  knownTags,
+  tagsData,
+  folderTagsCache,
   ensureFolderTags,
   onAddTagToFolder,
   onRemoveTagFromFolder,
@@ -159,7 +174,6 @@ export const BrowsingView: React.FC<BrowsingViewProps> = ({
   isRestoringState = false,
   isImporting = false,
 }) => {
-
   const [contextMenu, setContextMenu] = useState<{
     items: MenuItem[];
     position: { x: number; y: number };
@@ -194,174 +208,239 @@ export const BrowsingView: React.FC<BrowsingViewProps> = ({
   /**
    * Get the node under the cursor.
    */
-  const getNodeUnderMouse = useCallback((x: number, y: number): string | null => {
-    // use elementFromPoint to get the element under the cursor
-    const element = document.elementFromPoint(x, y);
-    if (!element) return null;
+  const getNodeUnderMouse = useCallback(
+    (x: number, y: number): string | null => {
+      // use elementFromPoint to get the element under the cursor
+      const element = document.elementFromPoint(x, y);
+      if (!element) return null;
 
-    // find the nearest .tree-node-item element
-    const nodeElement = element.closest('.tree-node-item') as HTMLElement;
-    if (!nodeElement) return null;
+      // find the nearest .tree-node-item element
+      const nodeElement = element.closest(".tree-node-item") as HTMLElement;
+      if (!nodeElement) return null;
 
-    // find the corresponding nodeId in nodeElementMap
-    let foundNodeId: string | null = null;
-    nodeElementMap.current.forEach((mappedElement, nodeId) => {
-      if (mappedElement === nodeElement) {
-        foundNodeId = nodeId;
+      // find the corresponding nodeId in nodeElementMap
+      let foundNodeId: string | null = null;
+      nodeElementMap.current.forEach((mappedElement, nodeId) => {
+        if (mappedElement === nodeElement) {
+          foundNodeId = nodeId;
+        }
+      });
+
+      return foundNodeId;
+    },
+    []
+  );
+
+  /**
+   * Check whether the element is interactive (input, button, etc.).
+   */
+  const isInteractiveElement = useCallback(
+    (element: HTMLElement | null): boolean => {
+      if (!element) return false;
+
+      // check whether the target is an input, textarea, button, or other interactive element
+      const tagName = element.tagName.toLowerCase();
+      if (["input", "textarea", "button", "select"].includes(tagName)) {
+        return true;
       }
-    });
 
-    return foundNodeId;
-  }, []);
+      // check whether we're inside an input, button, or other interactive element
+      if (
+        element.closest(
+          'input, textarea, button, select, [data-dialog], [data-dialog-content], [contenteditable="true"]'
+        )
+      ) {
+        return true;
+      }
+
+      // check whether we're inside the search-input area
+      if (searchInputRef.current && searchInputRef.current.contains(element)) {
+        return true;
+      }
+
+      // check whether we're inside the suggestion list
+      if (suggestionsRef.current && suggestionsRef.current.contains(element)) {
+        return true;
+      }
+
+      return false;
+    },
+    []
+  );
 
   /**
    * Handle drag-select start.
    */
-  const handleDragSelectStart = useCallback((e: React.MouseEvent) => {
-    // only start drag-select on a left-click that is not on a button, input, or other interactive element
-    if (e.button !== 0) return;
-    const target = e.target as HTMLElement;
-    if (target.closest('button') || target.closest('input') || target.closest('[data-dialog]')) {
-      return;
-    }
+  const handleDragSelectStart = useCallback(
+    (e: React.MouseEvent) => {
+      // only start drag-select on a left-click that is not on a button, input, or other interactive element
+      if (e.button !== 0) return;
 
-    // record the start position
-    const startX = e.clientX;
-    const startY = e.clientY;
-    dragStartPosRef.current = { x: startX, y: startY };
-    setHasDragged(false);
-    dragSelectedNodeIdsRef.current = new Set<string>();
+      // use a more precise check
+      if (isInteractiveElement(e.target as HTMLElement)) {
+        return;
+      }
 
-    // immediately listen for global mouse-move events to detect a drag
-    const handleMove = (moveEvent: MouseEvent) => {
-      const moved = Math.abs(moveEvent.clientX - startX) > 5 || 
-                   Math.abs(moveEvent.clientY - startY) > 5;
-      if (moved) {
+      // record the start position
+      const startX = e.clientX;
+      const startY = e.clientY;
+      dragStartPosRef.current = { x: startX, y: startY };
+      setHasDragged(false);
+      dragSelectedNodeIdsRef.current = new Set<string>();
+
+      // immediately listen for global mouse-move events to detect a drag
+      const handleMove = (moveEvent: MouseEvent) => {
+        const moved =
+          Math.abs(moveEvent.clientX - startX) > 5 ||
+          Math.abs(moveEvent.clientY - startY) > 5;
+        if (moved) {
+          // clear the deferred timer
+          if (dragStartTimeoutRef.current) {
+            clearTimeout(dragStartTimeoutRef.current);
+            dragStartTimeoutRef.current = null;
+          }
+          // remove the temporary listener
+          document.removeEventListener("mousemove", handleMove);
+          document.removeEventListener("mouseup", handleUp);
+          // start drag-select
+          setHasDragged(true);
+          isDraggingSelectRef.current = true;
+          setIsDraggingSelect(true);
+
+          // inspect the node at the start position
+          const startNodeId = getNodeUnderMouse(startX, startY);
+          if (startNodeId) {
+            const node = nodeMap.current.get(startNodeId);
+            if (node && node.kind === "directory") {
+              // toggle selection: select if not selected, deselect if already selected
+              const isSelected = config.selectedFolderIds.has(startNodeId);
+              onToggleSelect(startNodeId, !isSelected);
+              dragSelectedNodeIdsRef.current.add(startNodeId);
+            }
+          }
+        }
+      };
+
+      const handleUp = () => {
         // clear the deferred timer
         if (dragStartTimeoutRef.current) {
           clearTimeout(dragStartTimeoutRef.current);
           dragStartTimeoutRef.current = null;
         }
         // remove the temporary listener
-        document.removeEventListener('mousemove', handleMove);
-        document.removeEventListener('mouseup', handleUp);
-        // start drag-select
-        setHasDragged(true);
-        isDraggingSelectRef.current = true;
-        setIsDraggingSelect(true);
-        
-        // inspect the node at the start position
-        const startNodeId = getNodeUnderMouse(startX, startY);
-        if (startNodeId) {
-          const node = nodeMap.current.get(startNodeId);
-          if (node && node.kind === 'directory') {
-            // toggle selection: select if not selected, deselect if already selected
-            const isSelected = config.selectedFolderIds.has(startNodeId);
-            onToggleSelect(startNodeId, !isSelected);
-            dragSelectedNodeIdsRef.current.add(startNodeId);
-          }
+        document.removeEventListener("mousemove", handleMove);
+        document.removeEventListener("mouseup", handleUp);
+        dragStartPosRef.current = null;
+      };
+
+      // attach the temporary listener
+      document.addEventListener("mousemove", handleMove);
+      document.addEventListener("mouseup", handleUp);
+
+      // set a timeout timer; if no movement occurs, clear the listener
+      dragStartTimeoutRef.current = setTimeout(() => {
+        document.removeEventListener("mousemove", handleMove);
+        document.removeEventListener("mouseup", handleUp);
+        dragStartPosRef.current = null;
+      }, 200);
+    },
+    [
+      getNodeUnderMouse,
+      nodeMap,
+      config.selectedFolderIds,
+      onToggleSelect,
+      isInteractiveElement,
+    ]
+  );
+
+  /**
+   * Handle drag-select move.
+   */
+  const handleDragSelectMove = useCallback(
+    (e: MouseEvent) => {
+      if (!isDraggingSelectRef.current) return;
+
+      // get the node under the cursor
+      const nodeId = getNodeUnderMouse(e.clientX, e.clientY);
+      if (nodeId) {
+        const node = nodeMap.current.get(nodeId);
+        // if it's a folder that hasn't been processed in this drag yet, toggle its selection
+        if (
+          node &&
+          node.kind === "directory" &&
+          !dragSelectedNodeIdsRef.current.has(nodeId)
+        ) {
+          // toggle selection: select if not selected, deselect if already selected
+          const isSelected = config.selectedFolderIds.has(nodeId);
+          onToggleSelect(nodeId, !isSelected);
+          // add to this drag's processed list
+          dragSelectedNodeIdsRef.current.add(nodeId);
         }
       }
-    };
+    },
+    [getNodeUnderMouse, nodeMap, config.selectedFolderIds, onToggleSelect]
+  );
 
-    const handleUp = () => {
+  /**
+   * Handle drag-select end.
+   */
+  const handleDragSelectEnd = useCallback(
+    (e?: MouseEvent) => {
       // clear the deferred timer
       if (dragStartTimeoutRef.current) {
         clearTimeout(dragStartTimeoutRef.current);
         dragStartTimeoutRef.current = null;
       }
-      // remove the temporary listener
-      document.removeEventListener('mousemove', handleMove);
-      document.removeEventListener('mouseup', handleUp);
-      dragStartPosRef.current = null;
-    };
 
-    // attach the temporary listener
-    document.addEventListener('mousemove', handleMove);
-    document.addEventListener('mouseup', handleUp);
-
-    // set a timeout timer; if no movement occurs, clear the listener
-    dragStartTimeoutRef.current = setTimeout(() => {
-      document.removeEventListener('mousemove', handleMove);
-      document.removeEventListener('mouseup', handleUp);
-      dragStartPosRef.current = null;
-    }, 200);
-  }, [getNodeUnderMouse, nodeMap, config.selectedFolderIds, onToggleSelect]);
-
-  /**
-   * Handle drag-select move.
-   */
-  const handleDragSelectMove = useCallback((e: MouseEvent) => {
-    if (!isDraggingSelectRef.current) return;
-
-    // get the node under the cursor
-    const nodeId = getNodeUnderMouse(e.clientX, e.clientY);
-    if (nodeId) {
-      const node = nodeMap.current.get(nodeId);
-      // if it's a folder that hasn't been processed in this drag yet, toggle its selection
-      if (node && node.kind === 'directory' && !dragSelectedNodeIdsRef.current.has(nodeId)) {
-        // toggle selection: select if not selected, deselect if already selected
-        const isSelected = config.selectedFolderIds.has(nodeId);
-        onToggleSelect(nodeId, !isSelected);
-        // add to this drag's processed list
-        dragSelectedNodeIdsRef.current.add(nodeId);
+      if (!isDraggingSelectRef.current) {
+        dragStartPosRef.current = null;
+        // if no drag occurred, defer resetting the flag so click events can still fire
+        setTimeout(() => {
+          setHasDragged(false);
+        }, 50);
+        return;
       }
-    }
-  }, [getNodeUnderMouse, nodeMap, config.selectedFolderIds, onToggleSelect]);
 
-  /**
-   * Handle drag-select end.
-   */
-  const handleDragSelectEnd = useCallback((e?: MouseEvent) => {
-    // clear the deferred timer
-    if (dragStartTimeoutRef.current) {
-      clearTimeout(dragStartTimeoutRef.current);
-      dragStartTimeoutRef.current = null;
-    }
-
-    if (!isDraggingSelectRef.current) {
-      dragStartPosRef.current = null;
-      // if no drag occurred, defer resetting the flag so click events can still fire
-      setTimeout(() => {
-        setHasDragged(false);
-      }, 50);
-      return;
-    }
-
-    // check the node at the end position (if the cursor is still on a node)
-    if (e) {
-      const endNodeId = getNodeUnderMouse(e.clientX, e.clientY);
-      if (endNodeId) {
-        const node = nodeMap.current.get(endNodeId);
-        if (node && node.kind === 'directory' && !dragSelectedNodeIdsRef.current.has(endNodeId)) {
-          // toggle selection: select if not selected, deselect if already selected
-          const isSelected = config.selectedFolderIds.has(endNodeId);
-          onToggleSelect(endNodeId, !isSelected);
-          dragSelectedNodeIdsRef.current.add(endNodeId);
+      // check the node at the end position (if the cursor is still on a node)
+      if (e) {
+        const endNodeId = getNodeUnderMouse(e.clientX, e.clientY);
+        if (endNodeId) {
+          const node = nodeMap.current.get(endNodeId);
+          if (
+            node &&
+            node.kind === "directory" &&
+            !dragSelectedNodeIdsRef.current.has(endNodeId)
+          ) {
+            // toggle selection: select if not selected, deselect if already selected
+            const isSelected = config.selectedFolderIds.has(endNodeId);
+            onToggleSelect(endNodeId, !isSelected);
+            dragSelectedNodeIdsRef.current.add(endNodeId);
+          }
         }
       }
-    }
 
-    // clean up state
-    isDraggingSelectRef.current = false;
-    setIsDraggingSelect(false);
-    dragSelectedNodeIdsRef.current = new Set<string>();
-    dragStartPosRef.current = null;
-    
-    // defer resetting the drag flag so click events aren't triggered
-    setTimeout(() => {
-      setHasDragged(false);
-    }, 200);
-  }, [getNodeUnderMouse, config.selectedFolderIds, onToggleSelect, nodeMap]);
+      // clean up state
+      isDraggingSelectRef.current = false;
+      setIsDraggingSelect(false);
+      dragSelectedNodeIdsRef.current = new Set<string>();
+      dragStartPosRef.current = null;
+
+      // defer resetting the drag flag so click events aren't triggered
+      setTimeout(() => {
+        setHasDragged(false);
+      }, 200);
+    },
+    [getNodeUnderMouse, config.selectedFolderIds, onToggleSelect, nodeMap]
+  );
 
   // listen for global mouse events
   React.useEffect(() => {
     if (isDraggingSelect) {
-      document.addEventListener('mousemove', handleDragSelectMove);
-      document.addEventListener('mouseup', handleDragSelectEnd);
+      document.addEventListener("mousemove", handleDragSelectMove);
+      document.addEventListener("mouseup", handleDragSelectEnd);
       return () => {
-        document.removeEventListener('mousemove', handleDragSelectMove);
-        document.removeEventListener('mouseup', handleDragSelectEnd);
+        document.removeEventListener("mousemove", handleDragSelectMove);
+        document.removeEventListener("mouseup", handleDragSelectEnd);
       };
     }
   }, [isDraggingSelect, handleDragSelectMove, handleDragSelectEnd]);
@@ -380,7 +459,7 @@ export const BrowsingView: React.FC<BrowsingViewProps> = ({
    */
   const nodeVisibilityMap = useMemo(() => {
     const visibilityMap = new Map<string, boolean>();
-    
+
     if (!searchQuery.trim()) {
       // if there's no search query, every node is visible
       return visibilityMap;
@@ -388,15 +467,20 @@ export const BrowsingView: React.FC<BrowsingViewProps> = ({
 
     const checkNode = (node: FileNode): boolean => {
       // directory node: check itself and its children
-      if (node.kind === 'directory') {
-        const isVisible = shouldShowNode(node, searchQuery, folderTagsCache, tagsData);
+      if (node.kind === "directory") {
+        const isVisible = shouldShowNode(
+          node,
+          searchQuery,
+          folderTagsCache,
+          tagsData
+        );
         visibilityMap.set(node.id, isVisible);
-        
+
         // recursively check children
         if (node.children) {
           let hasVisibleChild = false;
           for (const child of node.children) {
-            if (child.kind === 'directory') {
+            if (child.kind === "directory") {
               if (checkNode(child)) {
                 hasVisibleChild = true;
               }
@@ -409,16 +493,16 @@ export const BrowsingView: React.FC<BrowsingViewProps> = ({
             return true;
           }
         }
-        
+
         return isVisible;
       }
-      
+
       // file nodes shouldn't reach here (they should be handled at the parent)
       return false;
     };
 
     // check every root node
-    rootNodes.forEach(node => checkNode(node));
+    rootNodes.forEach((node) => checkNode(node));
 
     return visibilityMap;
   }, [searchQuery, rootNodes, folderTagsCache, tagsData]);
@@ -426,23 +510,26 @@ export const BrowsingView: React.FC<BrowsingViewProps> = ({
   /**
    * Get whether a node is visible.
    */
-  const getNodeVisibility = useCallback((node: FileNode): boolean => {
-    if (!searchQuery.trim()) {
-      return true;
-    }
-    // file node: visible if its parent is visible
-    if (node.kind === 'file') {
-      // check whether the parent is visible
-      if (node.parentId) {
-        const parentVisible = nodeVisibilityMap.get(node.parentId) ?? false;
-        return parentVisible;
+  const getNodeVisibility = useCallback(
+    (node: FileNode): boolean => {
+      if (!searchQuery.trim()) {
+        return true;
       }
-      // no parent — visible by default (should not happen, but safe)
-      return true;
-    }
-    // directory node: look it up directly in the map
-    return nodeVisibilityMap.get(node.id) ?? false;
-  }, [searchQuery, nodeVisibilityMap]);
+      // file node: visible if its parent is visible
+      if (node.kind === "file") {
+        // check whether the parent is visible
+        if (node.parentId) {
+          const parentVisible = nodeVisibilityMap.get(node.parentId) ?? false;
+          return parentVisible;
+        }
+        // no parent — visible by default (should not happen, but safe)
+        return true;
+      }
+      // directory node: look it up directly in the map
+      return nodeVisibilityMap.get(node.id) ?? false;
+    },
+    [searchQuery, nodeVisibilityMap]
+  );
 
   /**
    * Generate autocomplete suggestions.
@@ -463,10 +550,13 @@ export const BrowsingView: React.FC<BrowsingViewProps> = ({
   /**
    * Handle search-input changes.
    */
-  const handleSearchChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
-    setSearchQuery(e.target.value);
-    setShowSuggestions(true);
-  }, []);
+  const handleSearchChange = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      setSearchQuery(e.target.value);
+      setShowSuggestions(true);
+    },
+    []
+  );
 
   /**
    * Handle focus on the search input.
@@ -489,14 +579,17 @@ export const BrowsingView: React.FC<BrowsingViewProps> = ({
   /**
    * Handle keyboard events on the search input.
    */
-  const handleSearchKeyDown = useCallback((e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Escape') {
-      setShowSuggestions(false);
-      searchInputRef.current?.blur();
-    } else if (e.key === 'Enter' && searchSuggestions.length > 0) {
-      handleSelectSuggestion(searchSuggestions[0]);
-    }
-  }, [searchSuggestions, handleSelectSuggestion]);
+  const handleSearchKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLInputElement>) => {
+      if (e.key === "Escape") {
+        setShowSuggestions(false);
+        searchInputRef.current?.blur();
+      } else if (e.key === "Enter" && searchSuggestions.length > 0) {
+        handleSelectSuggestion(searchSuggestions[0]);
+      }
+    },
+    [searchSuggestions, handleSelectSuggestion]
+  );
 
   /**
    * Close the suggestion list on outside clicks.
@@ -514,9 +607,9 @@ export const BrowsingView: React.FC<BrowsingViewProps> = ({
     };
 
     if (showSuggestions) {
-      document.addEventListener('mousedown', handleClickOutside);
+      document.addEventListener("mousedown", handleClickOutside);
       return () => {
-        document.removeEventListener('mousedown', handleClickOutside);
+        document.removeEventListener("mousedown", handleClickOutside);
       };
     }
   }, [showSuggestions]);
@@ -549,21 +642,6 @@ export const BrowsingView: React.FC<BrowsingViewProps> = ({
               onClick: async () => {
                 await onRemoveTagFromFolder(node.id, tag);
                 setContextMenu(null);
-              },
-            },
-            {
-              label: "編輯",
-              onClick: () => {
-                setContextMenu(null);
-                // use setTimeout to ensure the ContextMenu is removed from the DOM first
-                setTimeout(() => {
-                  setTagEditDialog({
-                    isOpen: true,
-                    mode: "edit",
-                    initialTag: tag,
-                    targetNodeId: node.id,
-                  });
-                }, 50);
               },
             },
           ],
@@ -674,21 +752,35 @@ export const BrowsingView: React.FC<BrowsingViewProps> = ({
           <h1 className="text-xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-blue-400 to-purple-400 mb-4">
             ImmerseView Pro
           </h1>
-          
+
           {}
           <div className="relative mb-2">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={18} />
+            <Search
+              className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"
+              size={18}
+            />
             <input
               ref={searchInputRef}
               type="text"
               value={searchQuery}
               onChange={handleSearchChange}
-              onFocus={handleSearchFocus}
+              onFocus={(e) => {
+                handleSearchFocus();
+                // stop focus events from bubbling
+                e.stopPropagation();
+              }}
               onKeyDown={handleSearchKeyDown}
-              onMouseDown={(e) => e.stopPropagation()}
-              onClick={(e) => e.stopPropagation()}
+              onMouseDown={(e) => {
+                // only stop propagation; do not prevent default (allow the browser to handle focus)
+                e.stopPropagation();
+              }}
+              onClick={(e) => {
+                // only stop propagation; do not prevent default
+                e.stopPropagation();
+              }}
               placeholder="搜索目錄名或標籤..."
               className="w-full bg-gray-800 border border-gray-700 rounded px-10 py-2 text-sm text-gray-200 placeholder-gray-500 focus:border-blue-500 focus:outline-none"
+              style={{ pointerEvents: "auto" }}
             />
             {searchQuery && (
               <button
@@ -704,7 +796,7 @@ export const BrowsingView: React.FC<BrowsingViewProps> = ({
                 <X size={16} />
               </button>
             )}
-            
+
             {}
             {showSuggestions && searchSuggestions.length > 0 && (
               <div
@@ -770,7 +862,12 @@ export const BrowsingView: React.FC<BrowsingViewProps> = ({
             scrollbarWidth: "thin",
             scrollbarColor: "#4a5568 #2d3748",
           }}
-          onMouseDown={handleDragSelectStart}
+          onMouseDown={(e) => {
+            // if the click is on an interactive element, skip drag-select
+            if (!isInteractiveElement(e.target as HTMLElement)) {
+              handleDragSelectStart(e);
+            }
+          }}
         >
           {}
           {(isRestoringState || isImporting) && (
@@ -853,7 +950,20 @@ export const BrowsingView: React.FC<BrowsingViewProps> = ({
                       autoPageSeconds: parseInt(e.target.value) || 5,
                     })
                   }
+                  onMouseDown={(e) => {
+                    // only stop propagation; do not prevent default (allow the browser to handle focus)
+                    e.stopPropagation();
+                  }}
+                  onClick={(e) => {
+                    // only stop propagation; do not prevent default
+                    e.stopPropagation();
+                  }}
+                  onFocus={(e) => {
+                    // stop focus events from bubbling
+                    e.stopPropagation();
+                  }}
                   className="w-12 bg-gray-800 border border-gray-700 rounded px-1 text-center text-sm"
+                  style={{ pointerEvents: "auto" }}
                 />
                 <span className="text-xs text-gray-500">sec</span>
               </div>
@@ -1011,47 +1121,54 @@ export const BrowsingView: React.FC<BrowsingViewProps> = ({
       )}
 
       {}
-      {tagEditDialog && (
-        <TagEditDialog
-          isOpen={tagEditDialog.isOpen}
-          onClose={() => setTagEditDialog(null)}
-          onConfirm={async (tag: string) => {
-            try {
-              if (
-                tagEditDialog.mode === "edit" &&
-                tagEditDialog.targetNodeId &&
-                tagEditDialog.initialTag
-              ) {
-                await onEditTagInFolder(
-                  tagEditDialog.targetNodeId,
-                  tagEditDialog.initialTag,
-                  tag
-                );
-              } else if (tagEditDialog.mode === "add") {
-                if (tagEditDialog.targetNodeId) {
-                  await onAddTagToFolder(tagEditDialog.targetNodeId, tag);
-                } else if (tagEditDialog.targetNodeIds) {
-                  await onBatchAddTag(tagEditDialog.targetNodeIds, tag);
+      {tagEditDialog &&
+        (() => {
+          // save the state value at render time to ensure correct values are used in async operations
+          const currentDialog = tagEditDialog;
+          return (
+            <TagEditDialog
+              isOpen={currentDialog.isOpen}
+              onClose={() => setTagEditDialog(null)}
+              onConfirm={async (tag: string) => {
+                try {
+                  if (
+                    currentDialog.mode === "edit" &&
+                    currentDialog.targetNodeId &&
+                    currentDialog.initialTag
+                  ) {
+                    // edit mode: replace existing tags
+                    await onEditTagInFolder(
+                      currentDialog.targetNodeId,
+                      currentDialog.initialTag,
+                      tag
+                    );
+                  } else if (currentDialog.mode === "add") {
+                    // add mode: add a new tag
+                    if (currentDialog.targetNodeId) {
+                      await onAddTagToFolder(currentDialog.targetNodeId, tag);
+                    } else if (currentDialog.targetNodeIds) {
+                      await onBatchAddTag(currentDialog.targetNodeIds, tag);
+                    }
+                  }
+                } catch (error) {
+                  console.error("標籤操作失敗:", error);
+                } finally {
+                  // clean up state on both success and failure
+                  setTagEditDialog(null);
                 }
+              }}
+              mode={currentDialog.mode}
+              initialTag={currentDialog.initialTag}
+              knownTags={knownTags}
+              tagsData={tagsData}
+              existingTags={
+                currentDialog.targetNodeId
+                  ? folderTagsCache[currentDialog.targetNodeId]?.tags || []
+                  : []
               }
-            } catch (error) {
-              console.error("標籤操作失敗:", error);
-            } finally {
-              // clean up state on both success and failure
-              setTagEditDialog(null);
-            }
-          }}
-          mode={tagEditDialog.mode}
-          initialTag={tagEditDialog.initialTag}
-          knownTags={knownTags}
-          tagsData={tagsData}
-          existingTags={
-            tagEditDialog.targetNodeId
-              ? folderTagsCache[tagEditDialog.targetNodeId]?.tags || []
-              : []
-          }
-        />
-      )}
+            />
+          );
+        })()}
     </div>
   );
 };
