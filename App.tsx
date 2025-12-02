@@ -15,6 +15,8 @@ import { useFileNodeOperations } from "./hooks/useFileNodeOperations";
 import { useSlideshow } from "./hooks/useSlideshow";
 import { useAppState } from "./hooks/useAppState";
 import { useUIState } from "./hooks/useUIState";
+import { useKeyboardHandler } from "./hooks/useKeyboardHandler";
+import { useMouseHandler } from "./hooks/useMouseHandler";
 
 /**
  * Root application component.
@@ -148,8 +150,7 @@ export default function App() {
     loadFile,
     setNativeFullscreen,
     isInitializingFullscreen,
-    uiState.scrollToNode,
-    uiState.previewAreaRef
+    uiState.scrollToNode
   );
 
   /**
@@ -200,6 +201,7 @@ export default function App() {
     handleTagsUpdated, // handle tag updates
     addTagToFolder, // add a tag to the folder
     removeTagFromFolder, // remove the tag from the folder
+    removeTagFromFolderDirect, // remove the tag directly from the folder (no confirmation dialog)
     editTagInFolder, // edit a tag in a folder
     batchAddTag, // bulk-add tags
     handleDeleteTag, // handle tag deletion
@@ -218,11 +220,11 @@ export default function App() {
     stopSlideshow, // stop playback
     navigate, // navigation during slideshow mode
     navigatePreview, // navigation outside slideshow mode
-    handleSlideshowMouse: handleSlideshowMouseFromHook, // mouse-event handling for slideshow mode
     getAllSelectedImages, // fetch every image across the selected folders
     currentFolderIndex, // current folder index
     folderStartIndex, // start index of the current folder
     folderBoundariesRef, // folder-boundary ref
+    resetTimer, // reset the auto-advance timer
   } = slideshowState;
 
   /** UI-state functions and state. */
@@ -388,132 +390,25 @@ export default function App() {
 
   // ========== Keyboard and mouse event handling ==========
 
-  /**
-   * Mouse-event handlers for slideshow mode.
-   * Already provided by the slideshowState hook; no need to redefine.
-   */
-  const handleSlideshowMouse = handleSlideshowMouseFromHook;
-
-  /**
-   * Keyboard event handler.
-   * Handles shortcuts for both slideshow and non-slideshow modes.
-   *
-   * Slideshow shortcuts:
-   * - Left/Right arrow: previous/next image
-   * - Space: pause/resume
-   * - ESC: exit slideshow
-   * - Up/Down arrow: zoom
-   * - 0: reset zoom
-   *
-   * Non-slideshow shortcuts:
-   * - Left/Right arrow: previous/next image (preview mode)
-   */
-  useEffect(() => {
-    const handleKey = (e: KeyboardEvent) => {
-      // check whether a dialog is open (TagEditDialog or TagManagerView)
-      const target = e.target as Element;
-      const isDialogOpen =
-        target instanceof Element &&
-        (target.closest('[data-dialog="tag-edit"]') ||
-          target.closest('[data-dialog="tag-manager"]') ||
-          target.closest('[data-dialog-content="tag-edit"]') ||
-          target.closest('[data-dialog-content="tag-manager"]'));
-
-      // if a dialog is open, skip all keyboard handling entirely (let the dialog handle it)
-      if (isDialogOpen) {
-        // only handle ESC to close the dialog (the dialog handles this itself; nothing needed here)
-        return;
-      }
-
-      if (slideshow.isActive) {
-        // keyboard controls during playback
-        if (slideshow.isPaused) {
-          // check whether the focus is in an input (the tag input in the pause UI)
-          const isInInput =
-            target instanceof Element &&
-            (target.tagName === "INPUT" || target.closest("input"));
-
-          // when focused on an input, only handle ESC (to exit slideshow)
-          if (isInInput) {
-            if (e.key === "Escape") {
-              e.preventDefault();
-              stopSlideshow();
-            }
-            return;
-          }
-
-          // while paused, only allow Space (resume) and ESC (exit)
-          switch (e.key) {
-            case " ":
-              e.preventDefault();
-              setSlideshow((prev) => ({ ...prev, isPaused: false }));
-              break;
-            case "Escape":
-              e.preventDefault();
-              stopSlideshow();
-              break;
-          }
-          return;
-        }
-
-        // normal playback: keyboard controls
-        switch (e.key) {
-          case "ArrowRight":
-            navigate("next");
-            break;
-          case "ArrowLeft":
-            navigate("prev");
-            break;
-          case " ":
-            e.preventDefault();
-            setSlideshow((prev) => ({ ...prev, isPaused: !prev.isPaused }));
-            break;
-          case "Escape":
-            e.preventDefault();
-            stopSlideshow();
-            break;
-          case "ArrowUp":
-            setSlideshow((prev) => ({
-              ...prev,
-              zoom: Math.min(prev.zoom + 0.5, 5),
-            }));
-            break;
-          case "ArrowDown":
-            setSlideshow((prev) => ({
-              ...prev,
-              zoom: Math.max(prev.zoom - 0.5, 0.5),
-            }));
-            break;
-          case "0":
-            setSlideshow((prev) => ({ ...prev, zoom: 1 }));
-            break;
-        }
-      } else {
-        // keyboard controls outside slideshow mode
-        // if a dialog is open, don't handle arrow keys
-        if (!isDialogOpen) {
-          switch (e.key) {
-            case "ArrowRight":
-              e.preventDefault();
-              navigatePreview("next");
-              break;
-            case "ArrowLeft":
-              e.preventDefault();
-              navigatePreview("prev");
-              break;
-          }
-        }
-      }
-    };
-    window.addEventListener("keydown", handleKey);
-    return () => window.removeEventListener("keydown", handleKey);
-  }, [
-    slideshow.isActive,
-    slideshow.isPaused,
+  /** Use the keyboard-event hook. */
+  useKeyboardHandler(
+    slideshow,
+    setSlideshow,
     navigate,
     navigatePreview,
     stopSlideshow,
-  ]);
+    resetTimer
+  );
+
+  /** Use the mouse-event hook. */
+  const { handleSlideshowMouse } = useMouseHandler(
+    slideshow,
+    setSlideshow,
+    navigate,
+    navigatePreview,
+    previewAreaRef,
+    resetTimer
+  );
 
   /**
    * Handle mouse events on the preview area while not in slideshow mode.
@@ -662,7 +557,11 @@ export default function App() {
         onAddTag={handleAddTag}
         onRemoveTag={handleRemoveTag}
         onRemoveTagFromFolder={handleRemoveTagFromFolder}
-        onResume={() => setSlideshow((prev) => ({ ...prev, isPaused: false }))}
+        onRemoveTagFromFolderWithConfirm={removeTagFromFolderDirect}
+        onResume={() => {
+          setSlideshow((prev) => ({ ...prev, isPaused: false }));
+          resetTimer();
+        }}
       />
     );
   }

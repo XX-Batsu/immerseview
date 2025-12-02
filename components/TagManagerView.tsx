@@ -448,7 +448,7 @@ export const TagManagerView: React.FC<TagManagerViewProps> = ({
       const updatedData = updateEquivalenceGroups(tagsData, updatedGroups);
 
       const success = await saveTags(updatedData);
-      
+
       if (success) {
         // if idendifyTag changed, sync-update every folder
         if (oldIdendifyTag !== newIdendifyTag && syncTagToAllFolders) {
@@ -633,12 +633,12 @@ export const TagManagerView: React.FC<TagManagerViewProps> = ({
       className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center"
       style={{ zIndex: 2000 }}
       data-dialog="tag-manager"
-      onClick={(e) => {
+      onClick={(e: React.MouseEvent<HTMLDivElement>) => {
         if (e.target === e.currentTarget) {
           onClose();
         }
       }}
-      onMouseDown={(e) => {
+      onMouseDown={(e: React.MouseEvent<HTMLDivElement>) => {
         // if the click is on the backdrop, stop propagation
         if (e.target === e.currentTarget) {
           e.stopPropagation();
@@ -649,8 +649,8 @@ export const TagManagerView: React.FC<TagManagerViewProps> = ({
         data-dialog-content="tag-manager"
         className="bg-gray-900 border border-gray-800 rounded-lg shadow-2xl w-full max-w-2xl max-h-[80vh] flex flex-col"
         style={{ zIndex: 2001, position: "relative" }}
-        onClick={(e) => e.stopPropagation()}
-        onMouseDown={(e) => {
+        onClick={(e: React.MouseEvent<HTMLDivElement>) => e.stopPropagation()}
+        onMouseDown={(e: React.MouseEvent<HTMLDivElement>) => {
           e.stopPropagation();
         }}
       >
@@ -683,12 +683,14 @@ export const TagManagerView: React.FC<TagManagerViewProps> = ({
             <input
               type="text"
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              onMouseDown={(e) => {
+              onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                setSearchQuery(e.target.value)
+              }
+              onMouseDown={(e: React.MouseEvent<HTMLInputElement>) => {
                 // only stop propagation; do not prevent default (allow the browser to handle focus)
                 e.stopPropagation();
               }}
-              onClick={(e) => {
+              onClick={(e: React.MouseEvent<HTMLInputElement>) => {
                 // only stop propagation; do not prevent default
                 e.stopPropagation();
               }}
@@ -707,20 +709,20 @@ export const TagManagerView: React.FC<TagManagerViewProps> = ({
             <input
               type="text"
               value={newTagInput}
-              onChange={(e) => {
+              onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
                 setNewTagInput(e.target.value);
                 if (error) setError(null);
               }}
               onKeyPress={handleKeyPress}
-              onMouseDown={(e) => {
+              onMouseDown={(e: React.MouseEvent<HTMLInputElement>) => {
                 // only stop propagation; do not prevent default (allow the browser to handle focus)
                 e.stopPropagation();
               }}
-              onClick={(e) => {
+              onClick={(e: React.MouseEvent<HTMLInputElement>) => {
                 // only stop propagation; do not prevent default
                 e.stopPropagation();
               }}
-              onFocus={(e) => {
+              onFocus={(e: React.FocusEvent<HTMLInputElement>) => {
                 // stop focus events from bubbling
                 e.stopPropagation();
               }}

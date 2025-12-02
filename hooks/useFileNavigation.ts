@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, type Dispatch, type SetStateAction, type MutableRefObject } from 'react';
 import { FileNode, FolderTags } from '../types';
 import { getImageFile } from '../services/fileSystem';
 
@@ -13,12 +13,12 @@ import { getImageFile } from '../services/fileSystem';
  * @param parentMap - parent-node map (id -> parent node)
  */
 export const useFileNavigation = (
-  setPreviewSrc: React.Dispatch<React.SetStateAction<string | null>>,
-  setPreviewNode: React.Dispatch<React.SetStateAction<FileNode | null>>,
-  setCurrentTags: React.Dispatch<React.SetStateAction<string[]>>,
-  setClickedNodeId: React.Dispatch<React.SetStateAction<string | null>>,
+  setPreviewSrc: Dispatch<SetStateAction<string | null>>,
+  setPreviewNode: Dispatch<SetStateAction<FileNode | null>>,
+  setCurrentTags: Dispatch<SetStateAction<string[]>>,
+  setClickedNodeId: Dispatch<SetStateAction<string | null>>,
   ensureFolderTags: (parent: FileNode) => Promise<FolderTags>,
-  parentMap: React.MutableRefObject<Map<string, FileNode>>
+  parentMap: MutableRefObject<Map<string, FileNode>>
 ) => {
   /**
    * Load a file and display its preview.

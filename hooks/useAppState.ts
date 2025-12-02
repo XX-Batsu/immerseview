@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, type Dispatch, type SetStateAction, type MutableRefObject } from 'react';
 import { AppConfig, AppStateSnapshot, FileNode } from '../types';
 import { mapPathNodeToFileNode } from '../utils/fileHelpers';
 
@@ -8,16 +8,16 @@ import { mapPathNodeToFileNode } from '../utils/fileHelpers';
  */
 export const useAppState = (
   rootNodes: FileNode[],
-  setRootNodes: React.Dispatch<React.SetStateAction<FileNode[]>>,
+  _setRootNodes: Dispatch<SetStateAction<FileNode[]>>,
   config: AppConfig,
-  setConfig: React.Dispatch<React.SetStateAction<AppConfig>>,
+  setConfig: Dispatch<SetStateAction<AppConfig>>,
   previewNode: FileNode | null,
   slideshow: { isActive: boolean; currentIndex: number },
   sidebarWidth: number,
-  nodeMap: React.MutableRefObject<Map<string, FileNode>>,
+  nodeMap: MutableRefObject<Map<string, FileNode>>,
   addRootNode: (node: FileNode) => void,
   loadFile: (node: FileNode) => Promise<void>,
-  setIsRestoringState: React.Dispatch<React.SetStateAction<boolean>>,
+  setIsRestoringState: Dispatch<SetStateAction<boolean>>,
   setSidebarWidth?: (width: number) => void
 ) => {
   /** Saved state (used for restoration). */

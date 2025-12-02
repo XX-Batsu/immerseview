@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback, useEffect } from 'react';
+import { useState, useRef, useCallback, useEffect, type Dispatch, type SetStateAction, type MutableRefObject } from 'react';
 import { FileNode, AppConfig } from '../types';
 
 /**
@@ -6,8 +6,8 @@ import { FileNode, AppConfig } from '../types';
  * Handles sidebar width, highlight state, scroll positioning, and other UI state.
  */
 export const useUIState = (
-  nodeMap: React.MutableRefObject<Map<string, FileNode>>,
-  setConfig: React.Dispatch<React.SetStateAction<AppConfig>>,
+  nodeMap: MutableRefObject<Map<string, FileNode>>,
+  setConfig: Dispatch<SetStateAction<AppConfig>>,
   initialSidebarWidth?: number
 ) => {
   // ========== UI state ==========

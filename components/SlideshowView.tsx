@@ -1,4 +1,4 @@
-import React, { useMemo } from "react";
+import React, { useMemo, useState } from "react";
 import { FileNode, SlideShowState, GlobalTagsData } from "../types";
 import {
   Play,
@@ -10,6 +10,7 @@ import {
   Tag as TagIcon,
 } from "lucide-react";
 import { findMatchingRepresentatives } from "../utils/tagEquivalence";
+import { SlideshowDeleteTagDialog } from "./SlideshowDeleteTagDialog";
 
 /**
  * Props for SlideshowView.
@@ -55,6 +56,12 @@ interface SlideshowViewProps {
   onRemoveTag: (tag: string) => void;
   /** Remove a tag from the current folder (alias; same as onRemoveTag). */
   onRemoveTagFromFolder: (tag: string) => void;
+  /** Remove a tag from the given folder directly (used inside slideshow-mode delete confirmations; no extra confirm dialog). */
+  onRemoveTagFromFolderWithConfirm?: (
+    nodeId: string,
+    tag: string,
+    mode: "all" | "local"
+  ) => Promise<boolean>;
   /** Resume playback (click the image area). */
   onResume: () => void;
 }
@@ -84,8 +91,15 @@ export const SlideshowView: React.FC<SlideshowViewProps> = ({
   onAddTag,
   onRemoveTag,
   onRemoveTagFromFolder,
+  onRemoveTagFromFolderWithConfirm,
   onResume,
 }) => {
+  // delete-tag confirmation-dialog state
+  const [deleteTagConfirm, setDeleteTagConfirm] = useState<{
+    isOpen: boolean;
+    tag: string;
+  } | null>(null);
+
   // filter autocomplete suggestions (supports fuzzy search)
   const suggestions = useMemo(() => {
     if (!tagInput.trim()) return [];
@@ -106,10 +120,48 @@ export const SlideshowView: React.FC<SlideshowViewProps> = ({
         !folderAllTags.includes(t)
     );
   }, [tagInput, knownTags, tagsData, folderAllTags]);
+
+  // handle tag deletion (in slideshow mode, use the dedicated confirmation dialog)
+  const handleRemoveTag = async (tag: string) => {
+    if (onRemoveTagFromFolderWithConfirm && previewNode?.parentId) {
+      // use the dedicated confirmation dialog
+      setDeleteTagConfirm({ isOpen: true, tag });
+    } else {
+      // fall back to the original handling
+      onRemoveTagFromFolder(tag);
+    }
+  };
+
+  // handle the delete-tag confirmation result
+  const handleDeleteTagConfirmResult = async (
+    result: "all" | "local" | "cancel"
+  ) => {
+    if (!deleteTagConfirm || !previewNode?.parentId) return;
+
+    const { tag } = deleteTagConfirm;
+    setDeleteTagConfirm(null);
+
+    if (result === "cancel") {
+      return;
+    }
+
+    // call the direct-delete function (no confirmation dialog)
+    // this function handles tag removal and cache updates; the UI updates automatically
+    if (onRemoveTagFromFolderWithConfirm) {
+      await onRemoveTagFromFolderWithConfirm(previewNode.parentId, tag, result);
+    }
+  };
+
+  // clear confirm-dialog state on unmount
+  React.useEffect(() => {
+    return () => {
+      setDeleteTagConfirm(null);
+    };
+  }, []);
   return (
     <div
       className="fixed inset-0 bg-black flex items-center justify-center z-50 overflow-hidden"
-      onMouseDown={(e) => {
+      onMouseDown={(e: React.MouseEvent<HTMLDivElement>) => {
         // if the click landed on an interactive element (input, button, etc.), skip the main container's mouse handler
         const target = e.target as HTMLElement;
         if (target.closest("input, textarea, button, select, [data-dialog]")) {
@@ -182,7 +234,7 @@ export const SlideshowView: React.FC<SlideshowViewProps> = ({
                   >
                     {tag}
                     <button
-                      onClick={() => onRemoveTagFromFolder(tag)}
+                      onClick={() => handleRemoveTag(tag)}
                       className="hover:text-red-400 transition-colors"
                     >
                       <X size={12} />
@@ -197,8 +249,10 @@ export const SlideshowView: React.FC<SlideshowViewProps> = ({
                 <input
                   type="text"
                   value={tagInput}
-                  onChange={(e) => setTagInput(e.target.value)}
-                  onKeyDown={(e) => {
+                  onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                    setTagInput(e.target.value)
+                  }
+                  onKeyDown={(e: React.KeyboardEvent<HTMLInputElement>) => {
                     if (e.key === "Enter" && tagInput.trim()) {
                       onAddTag(tagInput.trim());
                     } else if (
@@ -211,15 +265,15 @@ export const SlideshowView: React.FC<SlideshowViewProps> = ({
                       e.stopPropagation();
                     }
                   }}
-                  onMouseDown={(e) => {
+                  onMouseDown={(e: React.MouseEvent<HTMLInputElement>) => {
                     // only stop propagation; do not prevent default (allow the browser to handle focus)
                     e.stopPropagation();
                   }}
-                  onClick={(e) => {
+                  onClick={(e: React.MouseEvent<HTMLInputElement>) => {
                     // only stop propagation; do not prevent default
                     e.stopPropagation();
                   }}
-                  onFocus={(e) => {
+                  onFocus={(e: React.FocusEvent<HTMLInputElement>) => {
                     // stop focus events from bubbling
                     e.stopPropagation();
                   }}
@@ -283,6 +337,15 @@ export const SlideshowView: React.FC<SlideshowViewProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {}
+      {deleteTagConfirm && (
+        <SlideshowDeleteTagDialog
+          isOpen={deleteTagConfirm.isOpen}
+          tag={deleteTagConfirm.tag}
+          onResult={handleDeleteTagConfirmResult}
+        />
       )}
     </div>
   );

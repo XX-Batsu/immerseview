@@ -1,4 +1,4 @@
-import { useCallback, useRef } from 'react';
+import { useCallback, useRef, type Dispatch, type SetStateAction } from 'react';
 import { FileNode, AppConfig } from '../types';
 import { scanDirectory } from '../services/fileSystem';
 import { mapPathNodeToFileNode } from '../utils/fileHelpers';
@@ -9,14 +9,14 @@ import { mapPathNodeToFileNode } from '../utils/fileHelpers';
  */
 export const useFileNodeOperations = (
   rootNodes: FileNode[],
-  setRootNodes: React.Dispatch<React.SetStateAction<FileNode[]>>,
+  setRootNodes: Dispatch<SetStateAction<FileNode[]>>,
   config: AppConfig,
-  setConfig: React.Dispatch<React.SetStateAction<AppConfig>>,
+  setConfig: Dispatch<SetStateAction<AppConfig>>,
   previewNode: FileNode | null,
-  setPreviewNode: React.Dispatch<React.SetStateAction<FileNode | null>>,
-  setPreviewSrc: React.Dispatch<React.SetStateAction<string | null>>,
-  setCurrentTags: React.Dispatch<React.SetStateAction<string[]>> | null,
-  setIsImporting: React.Dispatch<React.SetStateAction<boolean>>
+  setPreviewNode: Dispatch<SetStateAction<FileNode | null>>,
+  setPreviewSrc: Dispatch<SetStateAction<string | null>>,
+  setCurrentTags: Dispatch<SetStateAction<string[]>> | null,
+  setIsImporting: Dispatch<SetStateAction<boolean>>
 ) => {
   // ========== Refs ==========
 

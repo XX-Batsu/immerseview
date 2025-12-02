@@ -21,7 +21,8 @@
     "generate-icon": "node build/generate-icon.cjs",
     "clean:dist": "rm -rf dist-electron || echo 'Clean failed. Please manually delete the dist-electron directory on Windows.'",
     "package:win": "npm run generate-icon && cross-env NODE_ENV=production npm run build && electron-builder --win --x64",
-    "package:win:clean": "npm run clean:dist && npm run package:win"
+    "package:win:clean": "npm run clean:dist && npm run package:win",
+    "package:win:portable": "npm run generate-icon && cross-env NODE_ENV=production npm run build && node build/package-win.cjs"
   },
   "dependencies": {
     "lucide-react": "^0.555.0",
@@ -58,13 +59,28 @@
     },
     "win": {
       "target": [
-        "nsis"
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
       ],
       "icon": "build/icon.ico"
     },
     "nsis": {
       "oneClick": false,
-      "allowToChangeInstallationDirectory": true
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "${productName}-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "${productName}-${version}.${ext}"
     },
     "electronDownload": {
       "cache": ".electron-cache"

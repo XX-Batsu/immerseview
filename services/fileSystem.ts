@@ -55,22 +55,24 @@ export async function scanDirectory(
   const children: FileNode[] = [];
   const dirId = parentId ? `${parentId}/${dirHandle.name}` : dirHandle.name;
 
-  for await (const entry of dirHandle.values()) {
-    if (isHidden(entry.name)) continue;
+  // FileSystemDirectoryHandle implements AsyncIterable<[string, FileSystemHandle]>
+  // but TypeScript types may not include this, so we use type assertion
+  for await (const [name, handle] of dirHandle as any as AsyncIterable<[string, FileSystemHandle]>) {
+    if (isHidden(name)) continue;
 
-    if (entry.kind === 'file') {
-      if (isImage(entry.name)) {
+    if (handle.kind === 'file') {
+      if (isImage(name)) {
         children.push({
-          id: `${dirId}/${entry.name}`,
-          name: entry.name,
+          id: `${dirId}/${name}`,
+          name: name,
           kind: 'file',
-          handle: entry,
+          handle: handle,
           isImage: true,
           parentId: dirId
         });
       }
-    } else if (entry.kind === 'directory') {
-      const subDir = await scanDirectory(entry as FileSystemDirectoryHandle, dirId);
+    } else if (handle.kind === 'directory') {
+      const subDir = await scanDirectory(handle as FileSystemDirectoryHandle, dirId);
       // Only add directories that are not empty (or contain valid files/subfolders)
       // Actually, we want to show the structure even if empty, but for playlist logic we filter later.
       children.push(subDir);

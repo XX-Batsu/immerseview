@@ -31,12 +31,12 @@ export const DeleteTagConfirmDialog: React.FC<DeleteTagConfirmDialogProps> = ({
       className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center"
       style={{ zIndex: 2000 }}
       data-dialog="delete-tag-confirm"
-      onClick={(e) => {
+      onClick={(e: React.MouseEvent<HTMLDivElement>) => {
         if (e.target === e.currentTarget) {
           onResult("cancel");
         }
       }}
-      onMouseDown={(e) => {
+      onMouseDown={(e: React.MouseEvent<HTMLDivElement>) => {
         if (e.target === e.currentTarget) {
           e.stopPropagation();
         }
@@ -46,8 +46,8 @@ export const DeleteTagConfirmDialog: React.FC<DeleteTagConfirmDialogProps> = ({
         data-dialog-content="delete-tag-confirm"
         className="bg-gray-900 border border-gray-800 rounded-lg shadow-2xl w-full max-w-md p-6"
         style={{ zIndex: 2001, position: "relative" }}
-        onClick={(e) => e.stopPropagation()}
-        onMouseDown={(e) => {
+        onClick={(e: React.MouseEvent<HTMLDivElement>) => e.stopPropagation()}
+        onMouseDown={(e: React.MouseEvent<HTMLDivElement>) => {
           e.stopPropagation();
         }}
       >
@@ -64,13 +64,15 @@ export const DeleteTagConfirmDialog: React.FC<DeleteTagConfirmDialogProps> = ({
 
         <div className="space-y-4">
           <p className="text-gray-300">
-            確定要刪除標籤 <span className="font-semibold text-blue-400">"{tag}"</span> 嗎？
+            確定要刪除標籤{" "}
+            <span className="font-semibold text-blue-400">"{tag}"</span> 嗎？
           </p>
 
           <div className="bg-gray-800 border border-gray-700 rounded p-3 space-y-2">
             <p className="text-sm text-gray-400">
               <span className="font-semibold text-red-400">全部：</span>
-              將從 global、該目錄以及所有已匯入目錄中刪除此標籤，並清除任何可能額外存儲的標籤暫存、臨時記憶。
+              將從
+              global、該目錄以及所有已匯入目錄中刪除此標籤，並清除任何可能額外存儲的標籤暫存、臨時記憶。
             </p>
             <p className="text-sm text-gray-400">
               <span className="font-semibold text-green-400">本地：</span>
@@ -103,4 +105,3 @@ export const DeleteTagConfirmDialog: React.FC<DeleteTagConfirmDialogProps> = ({
     </div>
   );
 };
-

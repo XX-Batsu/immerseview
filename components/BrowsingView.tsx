@@ -770,11 +770,11 @@ export const BrowsingView: React.FC<BrowsingViewProps> = ({
                 e.stopPropagation();
               }}
               onKeyDown={handleSearchKeyDown}
-              onMouseDown={(e) => {
+              onMouseDown={(e: React.MouseEvent<HTMLInputElement>) => {
                 // only stop propagation; do not prevent default (allow the browser to handle focus)
                 e.stopPropagation();
               }}
-              onClick={(e) => {
+              onClick={(e: React.MouseEvent<HTMLInputElement>) => {
                 // only stop propagation; do not prevent default
                 e.stopPropagation();
               }}
@@ -789,7 +789,9 @@ export const BrowsingView: React.FC<BrowsingViewProps> = ({
                   setShowSuggestions(false);
                   searchInputRef.current?.focus();
                 }}
-                onMouseDown={(e) => e.stopPropagation()}
+                onMouseDown={(e: React.MouseEvent<HTMLButtonElement>) =>
+                  e.stopPropagation()
+                }
                 className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-200 transition-colors p-1 rounded hover:bg-gray-700"
                 title="清除搜索"
               >
@@ -802,7 +804,9 @@ export const BrowsingView: React.FC<BrowsingViewProps> = ({
               <div
                 ref={suggestionsRef}
                 className="absolute z-50 w-full mt-1 bg-gray-800 border border-gray-700 rounded shadow-lg max-h-60 overflow-y-auto"
-                onMouseDown={(e) => e.stopPropagation()}
+                onMouseDown={(e: React.MouseEvent<HTMLButtonElement>) =>
+                  e.stopPropagation()
+                }
               >
                 {searchSuggestions.map((suggestion, index) => (
                   <div
@@ -862,7 +866,7 @@ export const BrowsingView: React.FC<BrowsingViewProps> = ({
             scrollbarWidth: "thin",
             scrollbarColor: "#4a5568 #2d3748",
           }}
-          onMouseDown={(e) => {
+          onMouseDown={(e: React.MouseEvent<HTMLDivElement>) => {
             // if the click is on an interactive element, skip drag-select
             if (!isInteractiveElement(e.target as HTMLElement)) {
               handleDragSelectStart(e);
@@ -932,7 +936,9 @@ export const BrowsingView: React.FC<BrowsingViewProps> = ({
               <input
                 type="text"
                 value={tagFilter}
-                onChange={(e) => setTagFilter(e.target.value)}
+                onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                  setTagFilter(e.target.value)
+                }
                 placeholder="Filter files by tag..."
                 className="w-full bg-gray-800 border border-gray-700 rounded px-2 py-1 text-sm focus:border-blue-500 outline-none"
               />
@@ -944,17 +950,17 @@ export const BrowsingView: React.FC<BrowsingViewProps> = ({
                 <input
                   type="number"
                   value={config.autoPageSeconds}
-                  onChange={(e) =>
+                  onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                     setConfig({
                       ...config,
                       autoPageSeconds: parseInt(e.target.value) || 5,
                     })
                   }
-                  onMouseDown={(e) => {
+                  onMouseDown={(e: React.MouseEvent<HTMLInputElement>) => {
                     // only stop propagation; do not prevent default (allow the browser to handle focus)
                     e.stopPropagation();
                   }}
-                  onClick={(e) => {
+                  onClick={(e: React.MouseEvent<HTMLInputElement>) => {
                     // only stop propagation; do not prevent default
                     e.stopPropagation();
                   }}

@@ -166,13 +166,13 @@ export const TagEditDialog: React.FC<TagEditDialogProps> = ({
       className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center"
       style={{ zIndex: 2000 }}
       data-dialog="tag-edit"
-      onClick={(e) => {
+      onClick={(e: React.MouseEvent<HTMLDivElement>) => {
         // only close when the click is on the backdrop (not on dialog content)
         if (e.target === e.currentTarget) {
           onClose();
         }
       }}
-      onMouseDown={(e) => {
+      onMouseDown={(e: React.MouseEvent<HTMLDivElement>) => {
         // if the click is on the backdrop, stop propagation
         if (e.target === e.currentTarget) {
           e.stopPropagation();
@@ -183,11 +183,11 @@ export const TagEditDialog: React.FC<TagEditDialogProps> = ({
         data-dialog-content="tag-edit"
         className="bg-gray-900 border border-gray-800 rounded-lg shadow-2xl w-full max-w-md p-6"
         style={{ zIndex: 2001, position: "relative" }}
-        onClick={(e) => e.stopPropagation()}
-        onMouseDown={(e) => {
+        onClick={(e: React.MouseEvent<HTMLDivElement>) => e.stopPropagation()}
+        onMouseDown={(e: React.MouseEvent<HTMLDivElement>) => {
           e.stopPropagation();
         }}
-        onKeyDown={(e) => {
+        onKeyDown={(e: React.KeyboardEvent<HTMLDivElement>) => {
           // stop propagation of all keyboard events to avoid triggering the parent's keyboard handler
           if (
             e.key === "ArrowLeft" ||
@@ -218,17 +218,19 @@ export const TagEditDialog: React.FC<TagEditDialogProps> = ({
               ref={inputRef}
               type="text"
               value={tagInput}
-              onChange={(e) => setTagInput(e.target.value)}
+              onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                setTagInput(e.target.value)
+              }
               onKeyDown={handleKeyDown}
-              onMouseDown={(e) => {
+              onMouseDown={(e: React.MouseEvent<HTMLInputElement>) => {
                 // only stop propagation; do not prevent default (allow the browser to handle focus)
                 e.stopPropagation();
               }}
-              onClick={(e) => {
+              onClick={(e: React.MouseEvent<HTMLInputElement>) => {
                 // only stop propagation; do not prevent default
                 e.stopPropagation();
               }}
-              onFocus={(e) => {
+              onFocus={(e: React.FocusEvent<HTMLInputElement>) => {
                 // stop focus events from bubbling
                 e.stopPropagation();
               }}

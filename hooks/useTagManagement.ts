@@ -565,6 +565,76 @@ export const useTagManagement = (
   );
 
   /**
+   * Remove a tag from a given path directly, without showing a confirmation dialog.
+   * Used in contexts like slideshow mode that already have their own confirmation.
+   * @param nodeId - path node ID
+   * @param tag - tag to remove (the canonical tag)
+   * @param mode - removal mode: 'all' removes from every folder and global, 'local' removes only from the current folder
+   * @returns whether the tag was also removed from the global tag list
+   */
+  const removeTagFromFolderDirect = useCallback(
+    async (nodeId: string, tag: string, mode: 'all' | 'local'): Promise<boolean> => {
+      try {
+        const node = nodeMap.current.get(nodeId);
+        if (!node || node.kind !== 'directory') {
+          return false;
+        }
+
+        // ensure tags are loaded
+        const folderTags = await ensureFolderTags(node);
+
+        // if the input is any tag from an equivalence group, convert to the canonical tag
+        let tagToRemove = tag;
+        if (tagsData && tagsData.equivalenceGroups) {
+          tagToRemove = getRepresentativeTag(tag, tagsData.equivalenceGroups);
+        }
+
+        if (!folderTags.tags.includes(tagToRemove)) {
+          return false;
+        }
+
+        // fetch every equivalent tag
+        const allEquivalents = tagsData && tagsData.equivalenceGroups
+          ? getAllEquivalents(tagToRemove, tagsData.equivalenceGroups)
+          : [tagToRemove];
+
+        if (mode === 'all') {
+          // user chose "all": remove from every folder and global
+          await removeTagFromAllFolders(tagToRemove);
+          return true;
+        } else {
+          // user chose "local": only remove from the current folder
+          const newFolderTags: FolderTags = {
+            tags: folderTags.tags.filter((t) => !allEquivalents.includes(t)),
+          };
+
+          setFolderTagsCache((prev) => ({ ...prev, [nodeId]: newFolderTags }));
+
+          if (node.handle) {
+            await saveFolderTags(
+              node.handle as FileSystemDirectoryHandle,
+              newFolderTags
+            );
+          } else if (node.path && window.electron?.saveFolderTagsByPath) {
+            await window.electron.saveFolderTagsByPath(node.path, newFolderTags);
+          }
+
+          // if the currently previewed file is in this folder, refresh the current tags
+          if (previewNode && previewNode.parentId === nodeId) {
+            setCurrentTags(newFolderTags.tags);
+          }
+
+          return false;
+        }
+      } catch (error) {
+        console.error("[useTagManagement] removeTagFromFolderDirect 發生錯誤", { error, nodeId, tag, mode });
+        throw error;
+      }
+    },
+    [ensureFolderTags, removeTagFromAllFolders, tagsData, nodeMap, previewNode, setCurrentTags]
+  );
+
+  /**
    * Remove a tag from the given path.
    * @param nodeId - path node ID
    * @param tag - tag to remove (the canonical tag)
@@ -1018,6 +1088,7 @@ export const useTagManagement = (
     handleDeleteTagConfirmResult,
     addTagToFolder,
     removeTagFromFolder,
+    removeTagFromFolderDirect,
     editTagInFolder,
     batchAddTag,
     syncTagToAllFolders,

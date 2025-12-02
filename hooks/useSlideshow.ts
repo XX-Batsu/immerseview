@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback, useEffect } from 'react';
+import { useState, useRef, useCallback, useEffect, type Dispatch, type SetStateAction, type MutableRefObject } from 'react';
 import { FileNode, AppConfig, SlideShowState } from '../types';
 import { generatePlaylist, PlaylistResult } from '../utils/playlistGenerator';
 import { getFirstImage, getFirstImageFromSelectedIds } from '../utils/fileHelpers';
@@ -10,18 +10,17 @@ import { getFirstImage, getFirstImageFromSelectedIds } from '../utils/fileHelper
 export const useSlideshow = (
   rootNodes: FileNode[],
   config: AppConfig,
-  setConfig: React.Dispatch<React.SetStateAction<AppConfig>>,
-  nodeMap: React.MutableRefObject<Map<string, FileNode>>,
-  parentMap: React.MutableRefObject<Map<string, FileNode>>,
+  setConfig: Dispatch<SetStateAction<AppConfig>>,
+  nodeMap: MutableRefObject<Map<string, FileNode>>,
+  parentMap: MutableRefObject<Map<string, FileNode>>,
   previewNode: FileNode | null,
   clickedNodeId: string | null,
-  setClickedNodeId: React.Dispatch<React.SetStateAction<string | null>>,
-  setHighlightedNodeId: React.Dispatch<React.SetStateAction<string | null>>,
+  setClickedNodeId: Dispatch<SetStateAction<string | null>>,
+  setHighlightedNodeId: Dispatch<SetStateAction<string | null>>,
   loadFile: (node: FileNode) => Promise<void>,
   setNativeFullscreen: (enter: boolean) => Promise<boolean>,
-  isInitializingFullscreen: React.MutableRefObject<boolean>,
-  scrollToNode: (nodeId: string) => void,
-  previewAreaRef: React.RefObject<HTMLDivElement>
+  isInitializingFullscreen: MutableRefObject<boolean>,
+  scrollToNode: (nodeId: string) => void
 ) => {
   // ========== Playback state ==========
 
@@ -40,8 +39,10 @@ export const useSlideshow = (
   const [folderStartIndex, setFolderStartIndex] = useState<number>(0);
   /** Folder-boundary index array. */
   const folderBoundariesRef = useRef<number[]>([]);
-  /** Wheel accumulator (used to control wheel sensitivity). */
-  const scrollAccumulator = useRef<number>(0);
+  /** Auto-advance timer ID. */
+  const timerRef = useRef<number | null>(null);
+  /** Ref to the navigate function (for use inside timers). */
+  const navigateRef = useRef<(direction: 'next' | 'prev') => void>();
 
   // ========== Playlist generation ==========
 
@@ -285,6 +286,7 @@ export const useSlideshow = (
     ]
   );
 
+
   /**
    * Navigation within slideshow mode.
    * Moves to the previous/next image in the playlist; handles folder boundaries and auto-uncheck.
@@ -292,6 +294,18 @@ export const useSlideshow = (
    */
   const navigate = useCallback(
     (direction: 'next' | 'prev') => {
+      // reset the timer (via navigateRef to avoid a circular dependency)
+      if (timerRef.current !== null) {
+        clearInterval(timerRef.current);
+        timerRef.current = null;
+      }
+      if (slideshow.isActive && !slideshow.isPaused && navigateRef.current) {
+        timerRef.current = window.setInterval(() => {
+          if (navigateRef.current) {
+            navigateRef.current('next');
+          }
+        }, config.autoPageSeconds * 1000);
+      }
       setSlideshow((prev) => {
         if (!prev.isActive || prev.isPaused) return prev;
 
@@ -391,6 +405,9 @@ export const useSlideshow = (
       parentMap,
       setHighlightedNodeId,
       loadFile,
+      slideshow.isActive,
+      slideshow.isPaused,
+      config.autoPageSeconds,
     ]
   );
 
@@ -472,94 +489,44 @@ export const useSlideshow = (
     ]
   );
 
-  /**
-   * Handle mouse clicks in slideshow mode.
-   * Left click: next image; right click: previous image.
-   * When paused, clicking the image area resumes playback.
-   * @param event - mouse event
-   */
-  const handleSlideshowMouse = useCallback(
-    (event: React.MouseEvent<HTMLDivElement>) => {
-      if (!slideshow.isActive) return;
-
-      // if paused, clicking the image area resumes (don't trigger a switch)
-      if (slideshow.isPaused) {
-        // check whether the click was on the image (and not on the control panel)
-        const target = event.target as HTMLElement;
-        if (target.tagName === 'IMG') {
-          event.preventDefault();
-          setSlideshow((prev) => ({ ...prev, isPaused: false }));
-        }
-        return;
-      }
-
-      // normal playback: switching logic
-      if (event.button === 0) {
-        event.preventDefault();
-        navigate('next');
-      } else if (event.button === 2) {
-        event.preventDefault();
-        navigate('prev');
-      }
-    },
-    [navigate, slideshow.isActive, slideshow.isPaused]
-  );
-
-  /**
-   * Handle wheel events.
-   * Switches images when scrolling in slideshow mode or over the preview area.
-   * Sensitivity: one switch per ~75 pixels of wheel movement.
-   * @param e - wheel event
-   */
-  const handleWheel = useCallback(
-    (e: WheelEvent) => {
-      if (slideshow.isActive) {
-        // when paused, ignore wheel events
-        if (slideshow.isPaused) return;
-
-        // playback state: wheel handling
-        e.preventDefault();
-        scrollAccumulator.current += Math.abs(e.deltaY);
-        if (scrollAccumulator.current >= 75) {
-          const direction = e.deltaY > 0 ? 'next' : 'prev';
-          navigate(direction);
-          scrollAccumulator.current = 0;
-        }
-      } else if (
-        previewAreaRef.current &&
-        previewAreaRef.current.contains(e.target as Node)
-      ) {
-        // outside slideshow mode with the cursor inside the preview area
-        e.preventDefault();
-        scrollAccumulator.current += Math.abs(e.deltaY);
-        if (scrollAccumulator.current >= 75) {
-          const direction = e.deltaY > 0 ? 'next' : 'prev';
-          navigatePreview(direction);
-          scrollAccumulator.current = 0;
-        }
-      }
-    },
-    [slideshow.isActive, slideshow.isPaused, navigate, navigatePreview]
-  );
-
   // ========== Auto-advance timer ==========
 
-  useEffect(() => {
-    let timer: number;
-    if (slideshow.isActive && !slideshow.isPaused) {
-      timer = window.setInterval(() => {
-        navigate('next');
+  /**
+   * Reset the auto-advance timer.
+   * Clears any existing timer; if playing and not paused, restarts it.
+   */
+  const resetTimer = useCallback(() => {
+    // clear the existing timer
+    if (timerRef.current !== null) {
+      clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+
+    // if playing and not paused, restart the timer
+    if (slideshow.isActive && !slideshow.isPaused && navigateRef.current) {
+      timerRef.current = window.setInterval(() => {
+        if (navigateRef.current) {
+          navigateRef.current('next');
+        }
       }, config.autoPageSeconds * 1000);
     }
-    return () => clearInterval(timer);
-  }, [slideshow.isActive, slideshow.isPaused, config.autoPageSeconds, navigate]);
+  }, [slideshow.isActive, slideshow.isPaused, config.autoPageSeconds]);
 
-  // ========== Wheel-event listener ==========
-
+  // update navigateRef
   useEffect(() => {
-    window.addEventListener('wheel', handleWheel, { passive: false });
-    return () => window.removeEventListener('wheel', handleWheel);
-  }, [handleWheel]);
+    navigateRef.current = navigate;
+  }, [navigate]);
+
+  // watch playback and pause state; reset the timer when either changes
+  useEffect(() => {
+    resetTimer();
+    return () => {
+      if (timerRef.current !== null) {
+        clearInterval(timerRef.current);
+        timerRef.current = null;
+      }
+    };
+  }, [resetTimer]);
 
   return {
     // state
@@ -573,8 +540,8 @@ export const useSlideshow = (
     stopSlideshow,
     navigate,
     navigatePreview,
-    handleSlideshowMouse,
     getAllSelectedImages,
+    resetTimer,
   };
 };
 

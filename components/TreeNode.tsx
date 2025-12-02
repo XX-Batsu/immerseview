@@ -1,8 +1,15 @@
-import React, { useState, useRef } from 'react';
-import { FileNode, AppConfig } from '../types';
-import { smartTruncateName } from '../services/fileSystem';
-import { Folder, File as FileIcon, ChevronRight, ChevronDown, CheckSquare, Square } from 'lucide-react';
-import { ContextMenu, MenuItem } from './ContextMenu';
+import React, { useState, useRef } from "react";
+import { FileNode, AppConfig } from "../types";
+import { smartTruncateName } from "../services/fileSystem";
+import {
+  Folder,
+  File as FileIcon,
+  ChevronRight,
+  ChevronDown,
+  CheckSquare,
+  Square,
+} from "lucide-react";
+import { ContextMenu, MenuItem } from "./ContextMenu";
 
 /**
  * Props for TreeNode.
@@ -49,10 +56,10 @@ export type TreeNodeProps = {
  * Renders folder/file tree structures.
  */
 export const TreeNode: React.FC<TreeNodeProps> = ({
-  node, 
-  level = 0, 
-  config, 
-  onToggleExpand, 
+  node,
+  level = 0,
+  config,
+  onToggleExpand,
   onToggleSelect,
   onSelectNode,
   searchTags,
@@ -65,17 +72,17 @@ export const TreeNode: React.FC<TreeNodeProps> = ({
   isDragSelected = false,
   hasDragged = false,
   isVisible = true,
-  getChildVisibility
+  getChildVisibility,
 }) => {
   const isExpanded = config.expandedFolderIds.has(node.id);
   const isSelected = config.selectedFolderIds.has(node.id);
   const isHighlighted = highlightedNodeId === node.id;
   const isClicked = clickedNodeId === node.id;
-  
+
   // track whether a drag occurred (local detection)
   const localHasDraggedRef = useRef(false);
   const mouseDownPosRef = useRef<{ x: number; y: number } | null>(null);
-  
+
   /**
    * Ref callback for a node element.
    * Uses a plain ref callback (no useCallback) to avoid hook-order issues.
@@ -102,12 +109,12 @@ export const TreeNode: React.FC<TreeNodeProps> = ({
   const handleMouseDown = (e: React.MouseEvent) => {
     // if the click was on a button, skip
     const target = e.target as HTMLElement;
-    if (target.closest('button')) {
+    if (target.closest("button")) {
       return;
     }
     mouseDownPosRef.current = { x: e.clientX, y: e.clientY };
     localHasDraggedRef.current = false;
-    
+
     // listen for global mouse-move events to detect a drag
     const handleMove = (moveEvent: MouseEvent) => {
       if (mouseDownPosRef.current) {
@@ -120,8 +127,8 @@ export const TreeNode: React.FC<TreeNodeProps> = ({
     };
 
     const handleUp = () => {
-      document.removeEventListener('mousemove', handleMove);
-      document.removeEventListener('mouseup', handleUp);
+      document.removeEventListener("mousemove", handleMove);
+      document.removeEventListener("mouseup", handleUp);
       // delay the reset so the click event can inspect it
       setTimeout(() => {
         mouseDownPosRef.current = null;
@@ -129,8 +136,8 @@ export const TreeNode: React.FC<TreeNodeProps> = ({
       }, 100);
     };
 
-    document.addEventListener('mousemove', handleMove);
-    document.addEventListener('mouseup', handleUp);
+    document.addEventListener("mousemove", handleMove);
+    document.addEventListener("mouseup", handleUp);
   };
 
   // if the node is not visible, skip rendering
@@ -139,20 +146,18 @@ export const TreeNode: React.FC<TreeNodeProps> = ({
   }
 
   // if it's a file node, render the file item
-  if (node.kind === 'file') {
+  if (node.kind === "file") {
     return (
-      <div 
+      <div
         ref={setNodeRef}
         className={`tree-node-item flex items-center py-1.5 px-2 hover:bg-gray-800 cursor-pointer text-sm text-gray-300 transition-colors rounded ${
-          isHighlighted ? 'bg-blue-900/50 border-l-2 border-blue-400' : ''
-        } ${
-          isClicked ? 'bg-purple-900/50 border-l-2 border-purple-400' : ''
-        } ${
-          isDragSelected ? 'bg-blue-600/30 border-l-2 border-blue-500' : ''
+          isHighlighted ? "bg-blue-900/50 border-l-2 border-blue-400" : ""
+        } ${isClicked ? "bg-purple-900/50 border-l-2 border-purple-400" : ""} ${
+          isDragSelected ? "bg-blue-600/30 border-l-2 border-blue-500" : ""
         }`}
         style={{ paddingLeft: `${level * 16 + 12}px` }}
         onMouseDown={handleMouseDown}
-        onClick={(e) => {
+        onClick={(e: React.MouseEvent<HTMLDivElement>) => {
           // if a drag occurred, don't trigger the click event
           if (hasDragged || localHasDraggedRef.current) {
             e.preventDefault();
@@ -161,7 +166,7 @@ export const TreeNode: React.FC<TreeNodeProps> = ({
           }
           onSelectNode(node);
         }}
-        onContextMenu={(e) => {
+        onContextMenu={(e: React.MouseEvent<HTMLDivElement>) => {
           e.preventDefault();
           if (onContextMenu) {
             onContextMenu(node, e);
@@ -169,12 +174,15 @@ export const TreeNode: React.FC<TreeNodeProps> = ({
         }}
       >
         <FileIcon size={14} className="mr-2 text-blue-400 shrink-0" />
-        <span 
-          title={node.name} 
+        <span
+          title={node.name}
           className="line-clamp-2 break-words"
-          style={{ maxWidth: 'calc(100% - 30px)' }}
+          style={{ maxWidth: "calc(100% - 30px)" }}
         >
-          {smartTruncateName(node.name, Math.max(20, Math.floor((sidebarWidth - level * 16 - 50) / 8)))}
+          {smartTruncateName(
+            node.name,
+            Math.max(20, Math.floor((sidebarWidth - level * 16 - 50) / 8))
+          )}
         </span>
       </div>
     );
@@ -183,18 +191,16 @@ export const TreeNode: React.FC<TreeNodeProps> = ({
   // if it's a folder node, render the folder item and its children
   return (
     <div>
-      <div 
+      <div
         ref={setNodeRef}
         className={`tree-node-item flex items-center py-1.5 px-2 hover:bg-gray-800 cursor-pointer text-sm font-medium text-gray-200 select-none transition-colors rounded ${
-          isHighlighted ? 'bg-blue-900/50 border-l-2 border-blue-400' : ''
-        } ${
-          isClicked ? 'bg-purple-900/50 border-l-2 border-purple-400' : ''
-        } ${
-          isDragSelected ? 'bg-blue-600/30 border-l-2 border-blue-500' : ''
+          isHighlighted ? "bg-blue-900/50 border-l-2 border-blue-400" : ""
+        } ${isClicked ? "bg-purple-900/50 border-l-2 border-purple-400" : ""} ${
+          isDragSelected ? "bg-blue-600/30 border-l-2 border-blue-500" : ""
         }`}
         style={{ paddingLeft: `${level * 16}px` }}
         onMouseDown={handleMouseDown}
-        onClick={(e) => {
+        onClick={(e: React.MouseEvent<HTMLDivElement>) => {
           // if a drag occurred, don't trigger the click event
           if (hasDragged || localHasDraggedRef.current) {
             e.preventDefault();
@@ -203,7 +209,7 @@ export const TreeNode: React.FC<TreeNodeProps> = ({
           }
           // if the click is on the select button or the expand/collapse icon, skip the folder-click handler
           const target = e.target as HTMLElement;
-          if (target.closest('button') || target.closest('.mr-1')) {
+          if (target.closest("button") || target.closest(".mr-1")) {
             // only handle expand/collapse; don't handle folder click
             return;
           }
@@ -214,42 +220,51 @@ export const TreeNode: React.FC<TreeNodeProps> = ({
           // also expand/collapse the folder
           onToggleExpand(node.id);
         }}
-        onContextMenu={(e) => {
+        onContextMenu={(e: React.MouseEvent<HTMLDivElement>) => {
           e.preventDefault();
           if (onContextMenu) {
             onContextMenu(node, e);
           }
         }}
       >
-        <button 
+        <button
           onClick={handleSelect}
           className="p-1 hover:text-white text-gray-400 mr-1 shrink-0"
         >
-          {isSelected ? <CheckSquare size={14} className="text-green-500" /> : <Square size={14} />}
+          {isSelected ? (
+            <CheckSquare size={14} className="text-green-500" />
+          ) : (
+            <Square size={14} />
+          )}
         </button>
         <div className="mr-1 text-gray-500 shrink-0">
           {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
         </div>
         <Folder size={16} className="mr-2 text-yellow-500 shrink-0" />
-        <span 
-          title={node.name} 
+        <span
+          title={node.name}
           className="line-clamp-2 break-words"
-          style={{ maxWidth: 'calc(100% - 60px)' }}
+          style={{ maxWidth: "calc(100% - 60px)" }}
         >
-          {smartTruncateName(node.name, Math.max(20, Math.floor((sidebarWidth - level * 16 - 80) / 8)))}
+          {smartTruncateName(
+            node.name,
+            Math.max(20, Math.floor((sidebarWidth - level * 16 - 80) / 8))
+          )}
         </span>
       </div>
       {isExpanded && node.children && (
         <div>
-          {node.children.map(child => {
-            const childVisible = getChildVisibility ? getChildVisibility(child) : true;
+          {node.children.map((child) => {
+            const childVisible = getChildVisibility
+              ? getChildVisibility(child)
+              : true;
             return (
-              <TreeNode 
-                key={child.id} 
-                node={child} 
-                level={level + 1} 
-                config={config} 
-                onToggleExpand={onToggleExpand} 
+              <TreeNode
+                key={child.id}
+                node={child}
+                level={level + 1}
+                config={config}
+                onToggleExpand={onToggleExpand}
                 onToggleSelect={onToggleSelect}
                 onSelectNode={onSelectNode}
                 searchTags={searchTags}
@@ -271,4 +286,3 @@ export const TreeNode: React.FC<TreeNodeProps> = ({
     </div>
   );
 };
-
