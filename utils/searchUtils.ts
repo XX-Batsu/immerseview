@@ -1,5 +1,5 @@
-import { FileNode, FolderTags, GlobalTagsData, TagEquivalenceGroup } from '../types';
-import { getAllEquivalents } from './tagEquivalence';
+import { FileNode, FolderTags, GlobalTagsData, TagEquivalenceGroup, Tag } from '../types';
+import { getAllEquivalents, tagMatchesQuery, tagToString } from './tagEquivalence';
 
 /**
  * Check whether a folder name or its tags match the search keyword.
@@ -12,7 +12,7 @@ import { getAllEquivalents } from './tagEquivalence';
 export function matchSearchQuery(
   query: string,
   nodeName: string,
-  tags: string[],
+  tags: Tag[],
   tagsData?: GlobalTagsData | null
 ): boolean {
   if (!query.trim()) {
@@ -28,8 +28,8 @@ export function matchSearchQuery(
 
   // check whether the tag matches
   for (const tag of tags) {
-    // direct tag match
-    if (tag.toLowerCase().includes(queryLower)) {
+    // direct tag match (against label, hira, kata, romaji)
+    if (tagMatchesQuery(tag, query)) {
       return true;
     }
 
@@ -37,7 +37,7 @@ export function matchSearchQuery(
     if (tagsData?.equivalenceGroups) {
       const equivalents = getAllEquivalents(tag, tagsData.equivalenceGroups);
       // check whether any equivalent tag matches
-      if (equivalents.some(eq => eq.toLowerCase().includes(queryLower))) {
+      if (equivalents.some(eq => tagMatchesQuery(eq, query))) {
         return true;
       }
     }
@@ -96,7 +96,7 @@ export function shouldShowNode(
  * @param folderTagsCache - folder-tag cache
  * @param tagsData - global tag data
  * @param maxSuggestions - maximum number of suggestions
- * @returns suggestion list
+ * @returns suggestion list (array of labels)
  */
 export function generateSearchSuggestions(
   query: string,
@@ -129,23 +129,23 @@ export function generateSearchSuggestions(
   collectDirectoryNames(rootNodes);
 
   // collect every tag (including equivalents)
-  const allTags = new Set<string>();
+  const allTags = new Map<string, Tag>();
   for (const folderTags of Object.values(folderTagsCache)) {
     for (const tag of folderTags.tags) {
-      allTags.add(tag);
+      allTags.set(tag.label, tag);
       
       // if equivalent tags exist, also add all of them
       if (tagsData?.equivalenceGroups) {
         const equivalents = getAllEquivalents(tag, tagsData.equivalenceGroups);
-        equivalents.forEach(eq => allTags.add(eq));
+        equivalents.forEach(eq => allTags.set(eq.label, eq));
       }
     }
   }
 
-  // check whether the tag matches
-  for (const tag of allTags) {
-    if (tag.toLowerCase().includes(queryLower)) {
-      suggestions.add(tag);
+  // check whether the tag matches (against label, hira, kata, romaji)
+  for (const tag of allTags.values()) {
+    if (tagMatchesQuery(tag, query)) {
+      suggestions.add(tag.label);
     }
   }
 
@@ -171,4 +171,3 @@ export function filterTreeNodes(
 ): boolean {
   return shouldShowNode(node, query, folderTagsCache, tagsData);
 }
-

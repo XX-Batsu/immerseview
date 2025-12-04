@@ -1,11 +1,15 @@
 import { useState, useEffect, useCallback, type MutableRefObject } from 'react';
-import { FileNode, FolderTags, GlobalTagsData } from '../types';
+import { FileNode, FolderTags, GlobalTagsData, Tag } from '../types';
 import { loadFolderTags, saveFolderTags } from '../services/fileSystem';
 import {
   getRepresentativeTag,
   getAllEquivalents,
   getRepresentativeTags,
   updateEquivalenceGroups,
+  stringToTag,
+  tagToString,
+  tagArrayIncludes,
+  tagsEqual,
 } from '../utils/tagEquivalence';
 
 /**
@@ -20,8 +24,8 @@ export const useTagManagement = (
   // ========== Tag state ==========
 
   /** Tags on the current folder. */
-  const [currentTags, setCurrentTags] = useState<string[]>([]);
-  /** Globally known tags (for autocomplete; canonical tags only). */
+  const [currentTags, setCurrentTags] = useState<Tag[]>([]);
+  /** Globally known tags (for autocomplete; labels of canonical tags only). */
   const [knownTags, setKnownTags] = useState<string[]>([]);
   /** Complete tag data (including equivalence relations). */
   const [tagsData, setTagsData] = useState<GlobalTagsData | null>(null);
@@ -128,12 +132,22 @@ export const useTagManagement = (
    * Update the global tag list.
    * Adds a new tag to the known-tag list and saves to local storage and file.
    * Existing equivalence-group relations are preserved.
-   * @param newTag - new tag to add (single tag or array)
+   * @param newTag - new tag to add (single tag or array; string or Tag)
    */
   const updateGlobalTags = useCallback(
-    async (newTag: string | string[]) => {
-      const tagsToAdd = Array.isArray(newTag) ? newTag : [newTag];
-      const trimmedTags = tagsToAdd.map(t => t?.trim()).filter(t => t);
+    async (newTag: string | string[] | Tag | Tag[]) => {
+      // convert the input into a Tag array
+      const normalizeToTags = (input: string | string[] | Tag | Tag[]): Tag[] => {
+        if (Array.isArray(input)) {
+          return input.map(t => typeof t === 'string' ? stringToTag(t) : t);
+        }
+        return [typeof input === 'string' ? stringToTag(input) : input];
+      };
+      
+      const tagsToAdd = normalizeToTags(newTag);
+      const trimmedTags = tagsToAdd
+        .map(t => ({ ...t, label: t.label.trim() }))
+        .filter(t => t.label);
       
       if (trimmedTags.length === 0) return;
 
@@ -156,12 +170,12 @@ export const useTagManagement = (
             };
           }
 
-          // figure out which tags need to be added (case-sensitive)
-          const existingTagsSet = new Set(currentData.tags);
-          const newTagsToAdd: string[] = [];
+          // figure out which tags need to be added (by label)
+          const existingLabelsSet = new Set(currentData.tags.map(t => t.label));
+          const newTagsToAdd: Tag[] = [];
           
           for (const tag of trimmedTags) {
-            if (!existingTagsSet.has(tag)) {
+            if (!existingLabelsSet.has(tag.label)) {
               newTagsToAdd.push(tag);
             }
           }
@@ -169,12 +183,13 @@ export const useTagManagement = (
           if (newTagsToAdd.length > 0) {
             // create an equivalence group for each new tag (if it isn't in one already)
             const updatedGroups = [...currentData.equivalenceGroups];
-            const allTagsSet = new Set(currentData.tags);
+            const allTagsMap = new Map<string, Tag>();
+            currentData.tags.forEach(t => allTagsMap.set(t.label, t));
             
             for (const tag of newTagsToAdd) {
-              // check whether the tag is already in some equivalence group (case-sensitive)
+              // check whether the tag is already in some equivalence group (by label)
               const existingGroup = updatedGroups.find(g => 
-                g.tagGroup.some(eq => eq === tag)
+                tagArrayIncludes(g.tagGroup, tag)
               );
               
               if (!existingGroup) {
@@ -183,7 +198,7 @@ export const useTagManagement = (
                   idendifyTag: tag,
                   tagGroup: [tag],
                 });
-                allTagsSet.add(tag);
+                allTagsMap.set(tag.label, tag);
               }
             }
 
@@ -191,7 +206,7 @@ export const useTagManagement = (
             const updatedData = updateEquivalenceGroups(
               {
                 ...currentData,
-                tags: Array.from(allTagsSet).sort(),
+                tags: Array.from(allTagsMap.values()).sort((a, b) => a.label.localeCompare(b.label)),
               },
               updatedGroups
             );
@@ -227,11 +242,11 @@ export const useTagManagement = (
           );
         }
       } else {
-        // Web environment: only update knownTags
+        // Web environment: only update knownTags (using labels)
         const newTagsSet = new Set<string>(knownTags);
         for (const tag of trimmedTags) {
-          if (tag && !newTagsSet.has(tag)) {
-            newTagsSet.add(tag);
+          if (tag.label && !newTagsSet.has(tag.label)) {
+            newTagsSet.add(tag.label);
           }
         }
         const updated = Array.from(newTagsSet).sort();
@@ -248,7 +263,7 @@ export const useTagManagement = (
   /**
    * Recursively collect every tag in a directory tree.
    * @param node - node to collect from
-   * @returns set of all tags
+   * @returns set of all tags (by label)
    */
   const collectAllTagsFromNode = useCallback(
     async (node: FileNode): Promise<Set<string>> => {
@@ -265,14 +280,14 @@ export const useTagManagement = (
           folderTags = await window.electron.loadFolderTagsByPath(node.path);
         }
 
-        // collect this folder's tags
-        folderTags.tags.forEach((tag) => allTags.add(tag));
+        // collect this folder's tags (by label)
+        folderTags.tags.forEach((tag) => allTags.add(tag.label));
 
         // recursively process subdirectories
         if (node.children) {
           for (const child of node.children) {
             const childTags = await collectAllTagsFromNode(child);
-            childTags.forEach((tag) => allTags.add(tag));
+            childTags.forEach((label) => allTags.add(label));
           }
         }
       }
@@ -304,14 +319,15 @@ export const useTagManagement = (
 
   /**
    * Remove a tag from every folder.
-   * @param tag - tag to remove
+   * @param tag - tag to remove (string or Tag)
    */
   const removeTagFromAllFolders = useCallback(
-    async (tag: string) => {
+    async (tag: string | Tag) => {
       // if the input is any tag from an equivalence group, fetch all equivalents
-      let tagsToRemove = [tag];
+      const searchTag = typeof tag === 'string' ? stringToTag(tag) : tag;
+      let tagsToRemove = [searchTag];
       if (tagsData) {
-        tagsToRemove = getAllEquivalents(tag, tagsData.equivalenceGroups);
+        tagsToRemove = getAllEquivalents(searchTag, tagsData.equivalenceGroups);
       }
 
       const processNode = async (node: FileNode): Promise<void> => {
@@ -328,12 +344,13 @@ export const useTagManagement = (
           }
 
           // remove every equivalent tag from the folder's tags
-          const hasAnyTag = tagsToRemove.some((t) =>
-            folderTags.tags.includes(t)
+          const tagsToRemoveLabels = new Set(tagsToRemove.map(t => t.label));
+          const hasAnyTag = folderTags.tags.some((t) =>
+            tagsToRemoveLabels.has(t.label)
           );
           if (hasAnyTag) {
             const newFolderTags: FolderTags = {
-              tags: folderTags.tags.filter((t) => !tagsToRemove.includes(t)),
+              tags: folderTags.tags.filter((t) => !tagsToRemoveLabels.has(t.label)),
             };
 
             // save the tag file
@@ -383,15 +400,15 @@ export const useTagManagement = (
           const currentTagsData = await window.electron.loadGlobalTagsData();
           if (currentTagsData) {
             // find the equivalence group containing the tag
-            const representative = getRepresentativeTag(tag, currentTagsData.equivalenceGroups);
+            const representative = getRepresentativeTag(searchTag, currentTagsData.equivalenceGroups);
             const group = currentTagsData.equivalenceGroups.find(
-              (g) => g.idendifyTag === representative
+              (g) => tagsEqual(g.idendifyTag, representative)
             );
 
             if (group) {
               // when the user chooses "all", remove the entire equivalence group (including idendifyTag and tagGroup)
               const updatedGroups = currentTagsData.equivalenceGroups.filter(
-                (g) => g.idendifyTag !== representative
+                (g) => !tagsEqual(g.idendifyTag, representative)
               );
 
               const updatedData = updateEquivalenceGroups(currentTagsData, updatedGroups);
@@ -407,7 +424,8 @@ export const useTagManagement = (
               );
             } else {
               // tag is not in any equivalence group; only remove it from knownTags
-              const newKnownTags = knownTags.filter((t) => t !== tag);
+              const tagLabel = typeof tag === 'string' ? tag : tag.label;
+              const newKnownTags = knownTags.filter((t) => t !== tagLabel);
               setKnownTags(newKnownTags);
               localStorage.setItem(
                 'immerseview_global_tags',
@@ -422,8 +440,8 @@ export const useTagManagement = (
           console.error('Failed to update equivalence groups when removing tag', e);
           // fall back to the older method
           const tagToRemove = tagsData
-            ? getRepresentativeTag(tag, tagsData.equivalenceGroups)
-            : tag;
+            ? tagToString(getRepresentativeTag(searchTag, tagsData.equivalenceGroups))
+            : (typeof tag === 'string' ? tag : tag.label);
           const newKnownTags = knownTags.filter((t) => t !== tagToRemove);
           setKnownTags(newKnownTags);
           localStorage.setItem(
@@ -437,8 +455,8 @@ export const useTagManagement = (
       } else {
         // no equivalence-group data; only remove from knownTags
         const tagToRemove = tagsData
-          ? getRepresentativeTag(tag, tagsData.equivalenceGroups)
-          : tag;
+          ? tagToString(getRepresentativeTag(searchTag, tagsData.equivalenceGroups))
+          : (typeof tag === 'string' ? tag : tag.label);
         const newKnownTags = knownTags.filter((t) => t !== tagToRemove);
         setKnownTags(newKnownTags);
         localStorage.setItem(
@@ -455,17 +473,18 @@ export const useTagManagement = (
 
   /**
    * Handle tag-deletion confirmation.
-   * @param tag - tag to delete
+   * @param tag - tag to delete (string or Tag)
    * @returns the user's choice
    */
   const handleDeleteTag = useCallback(
     async (
-      tag: string
+      tag: string | Tag
     ): Promise<'all' | 'local' | 'cancel'> => {
+      const tagLabel = typeof tag === 'string' ? tag : tag.label;
       return new Promise((resolve) => {
         setDeleteTagConfirm({
           isOpen: true,
-          tag,
+          tag: tagLabel,
           resolve,
         });
       });
@@ -511,18 +530,18 @@ export const useTagManagement = (
   /**
    * Add a tag to the given path.
    * @param nodeId - path node ID
-   * @param tag - tag to add (may be any tag in the equivalence group)
+   * @param tag - tag to add (string or Tag; may be any tag in the equivalence group)
    */
   const addTagToFolder = useCallback(
-    async (nodeId: string, tag: string) => {
+    async (nodeId: string, tag: string | Tag) => {
       const node = nodeMap.current.get(nodeId);
       if (!node || node.kind !== 'directory') return;
 
-      const cleanTag = tag.trim();
-      if (!cleanTag) return;
+      const searchTag = typeof tag === 'string' ? stringToTag(tag.trim()) : tag;
+      if (!searchTag.label) return;
 
       // update the global tag list (will auto-create an equivalence group if needed)
-      await updateGlobalTags(cleanTag);
+      await updateGlobalTags(searchTag);
 
       // reload the latest tag data to pick up the correct equivalence-group info
       let currentTagsData = tagsData;
@@ -535,19 +554,19 @@ export const useTagManagement = (
       }
 
       // if the input is any tag from an equivalence group, convert to the canonical tag
-      let tagToAdd = cleanTag;
+      let tagToAdd = searchTag;
       if (currentTagsData) {
-        tagToAdd = getRepresentativeTag(cleanTag, currentTagsData.equivalenceGroups);
+        tagToAdd = getRepresentativeTag(searchTag, currentTagsData.equivalenceGroups);
       }
 
       // ensure tags are loaded
       const folderTags = await ensureFolderTags(node);
 
       // if the tag already exists, don't add a duplicate
-      if (folderTags.tags.includes(tagToAdd)) return;
+      if (tagArrayIncludes(folderTags.tags, tagToAdd)) return;
 
       const newFolderTags: FolderTags = {
-        tags: [...folderTags.tags, tagToAdd].sort(),
+        tags: [...folderTags.tags, tagToAdd].sort((a, b) => a.label.localeCompare(b.label)),
       };
 
       setFolderTagsCache((prev) => ({ ...prev, [nodeId]: newFolderTags }));
@@ -568,12 +587,12 @@ export const useTagManagement = (
    * Remove a tag from a given path directly, without showing a confirmation dialog.
    * Used in contexts like slideshow mode that already have their own confirmation.
    * @param nodeId - path node ID
-   * @param tag - tag to remove (the canonical tag)
+   * @param tag - tag to remove (string or Tag, the canonical tag)
    * @param mode - removal mode: 'all' removes from every folder and global, 'local' removes only from the current folder
    * @returns whether the tag was also removed from the global tag list
    */
   const removeTagFromFolderDirect = useCallback(
-    async (nodeId: string, tag: string, mode: 'all' | 'local'): Promise<boolean> => {
+    async (nodeId: string, tag: string | Tag, mode: 'all' | 'local'): Promise<boolean> => {
       try {
         const node = nodeMap.current.get(nodeId);
         if (!node || node.kind !== 'directory') {
@@ -584,12 +603,13 @@ export const useTagManagement = (
         const folderTags = await ensureFolderTags(node);
 
         // if the input is any tag from an equivalence group, convert to the canonical tag
-        let tagToRemove = tag;
+        const searchTag = typeof tag === 'string' ? stringToTag(tag) : tag;
+        let tagToRemove = searchTag;
         if (tagsData && tagsData.equivalenceGroups) {
-          tagToRemove = getRepresentativeTag(tag, tagsData.equivalenceGroups);
+          tagToRemove = getRepresentativeTag(searchTag, tagsData.equivalenceGroups);
         }
 
-        if (!folderTags.tags.includes(tagToRemove)) {
+        if (!tagArrayIncludes(folderTags.tags, tagToRemove)) {
           return false;
         }
 
@@ -604,8 +624,9 @@ export const useTagManagement = (
           return true;
         } else {
           // user chose "local": only remove from the current folder
+          const equivalentsLabels = new Set(allEquivalents.map(t => t.label));
           const newFolderTags: FolderTags = {
-            tags: folderTags.tags.filter((t) => !allEquivalents.includes(t)),
+            tags: folderTags.tags.filter((t) => !equivalentsLabels.has(t.label)),
           };
 
           setFolderTagsCache((prev) => ({ ...prev, [nodeId]: newFolderTags }));
@@ -637,11 +658,11 @@ export const useTagManagement = (
   /**
    * Remove a tag from the given path.
    * @param nodeId - path node ID
-   * @param tag - tag to remove (the canonical tag)
+   * @param tag - tag to remove (string or Tag, the canonical tag)
    * @returns whether the tag was also removed from the global tag list
    */
   const removeTagFromFolder = useCallback(
-    async (nodeId: string, tag: string): Promise<boolean> => {
+    async (nodeId: string, tag: string | Tag): Promise<boolean> => {
       try {
         const node = nodeMap.current.get(nodeId);
         if (!node || node.kind !== 'directory') {
@@ -652,12 +673,13 @@ export const useTagManagement = (
         const folderTags = await ensureFolderTags(node);
 
         // if the input is any tag from an equivalence group, convert to the canonical tag
-        let tagToRemove = tag;
+        const searchTag = typeof tag === 'string' ? stringToTag(tag) : tag;
+        let tagToRemove = searchTag;
         if (tagsData && tagsData.equivalenceGroups) {
-          tagToRemove = getRepresentativeTag(tag, tagsData.equivalenceGroups);
+          tagToRemove = getRepresentativeTag(searchTag, tagsData.equivalenceGroups);
         }
 
-        if (!folderTags.tags.includes(tagToRemove)) {
+        if (!tagArrayIncludes(folderTags.tags, tagToRemove)) {
           return false;
         }
 
@@ -665,7 +687,7 @@ export const useTagManagement = (
         return new Promise((resolve) => {
           setDeleteTagConfirm({
             isOpen: true,
-            tag: tagToRemove,
+            tag: tagToRemove.label,
             nodeId,
             resolve: async (result: 'all' | 'local' | 'cancel') => {
               if (result === 'cancel') {
@@ -684,8 +706,9 @@ export const useTagManagement = (
                 resolve(true);
               } else {
                 // user chose "local": only remove from the current folder
+                const equivalentsLabels = new Set(allEquivalents.map(t => t.label));
                 const newFolderTags: FolderTags = {
-                  tags: folderTags.tags.filter((t) => !allEquivalents.includes(t)),
+                  tags: folderTags.tags.filter((t) => !equivalentsLabels.has(t.label)),
                 };
 
                 setFolderTagsCache((prev) => ({ ...prev, [nodeId]: newFolderTags }));
@@ -714,26 +737,28 @@ export const useTagManagement = (
   /**
    * Edit a tag on the given path.
    * @param nodeId - path node ID
-   * @param oldTag - old tag name (may be any tag in the equivalence group)
-   * @param newTag - new tag name (may be any tag in the equivalence group)
+   * @param oldTag - old tag name (string or Tag; may be any tag in the equivalence group)
+   * @param newTag - new tag name (string or Tag; may be any tag in the equivalence group)
    */
   const editTagInFolder = useCallback(
-    async (nodeId: string, oldTag: string, newTag: string) => {
+    async (nodeId: string, oldTag: string | Tag, newTag: string | Tag) => {
       const node = nodeMap.current.get(nodeId);
       if (!node || node.kind !== 'directory') return;
 
-      const cleanNewTag = newTag.trim();
-      if (!cleanNewTag) return;
+      const oldSearchTag = typeof oldTag === 'string' ? stringToTag(oldTag) : oldTag;
+      const newSearchTag = typeof newTag === 'string' ? stringToTag(newTag.trim()) : newTag;
+      
+      if (!newSearchTag.label) return;
 
       // ensure tags are loaded
       const folderTags = await ensureFolderTags(node);
 
       // if oldTag is any tag in an equivalence group, fetch all equivalents
-      let oldTagsToReplace = [oldTag];
-      let oldGroup: { idendifyTag: string; tagGroup: string[] } | null = null;
+      let oldTagsToReplace: Tag[] = [oldSearchTag];
+      let oldGroup: TagEquivalenceGroup | null = null;
       if (tagsData) {
         const oldRepresentative = getRepresentativeTag(
-          oldTag,
+          oldSearchTag,
           tagsData.equivalenceGroups
         );
         oldTagsToReplace = getAllEquivalents(
@@ -742,46 +767,47 @@ export const useTagManagement = (
         );
         // find the equivalence group containing oldTag
         oldGroup = tagsData.equivalenceGroups.find(
-          (g) => g.idendifyTag === oldRepresentative
+          (g) => tagsEqual(g.idendifyTag, oldRepresentative)
         ) || null;
       }
 
       // check whether any old tag still exists
-      const hasAnyOldTag = oldTagsToReplace.some((t) =>
-        folderTags.tags.includes(t)
+      const oldTagsLabels = new Set(oldTagsToReplace.map(t => t.label));
+      const hasAnyOldTag = folderTags.tags.some((t) =>
+        oldTagsLabels.has(t.label)
       );
       if (!hasAnyOldTag) return;
 
       // check whether newTag is in the equivalence group (including equivalents)
-      let tagToAdd = cleanNewTag;
+      let tagToAdd = newSearchTag;
       let newTagExistsInGlobal = false;
-      let newTagGroup: { idendifyTag: string; tagGroup: string[] } | null = null;
+      let newTagGroup: TagEquivalenceGroup | null = null;
       
       if (tagsData) {
         // check whether newTag already exists in the equivalence group
         const newTagRepresentative = getRepresentativeTag(
-          cleanNewTag,
+          newSearchTag,
           tagsData.equivalenceGroups
         );
         
         // if the canonical tag differs from newTag, newTag already exists in the equivalence group
-        if (newTagRepresentative !== cleanNewTag) {
+        if (!tagsEqual(newTagRepresentative, newSearchTag)) {
           // newTag is already in the equivalence group; use the canonical tag
           tagToAdd = newTagRepresentative;
           newTagExistsInGlobal = true;
           // find the equivalence group containing newTag
           newTagGroup = tagsData.equivalenceGroups.find(
-            (g) => g.idendifyTag === newTagRepresentative
+            (g) => tagsEqual(g.idendifyTag, newTagRepresentative)
           ) || null;
         } else {
           // newTag is not in any equivalence group; check whether it's in knownTags
-          if (knownTags.includes(cleanNewTag)) {
+          if (knownTags.includes(newSearchTag.label)) {
             newTagExistsInGlobal = true;
           }
         }
       } else {
         // no equivalence-group data; check only knownTags
-        if (knownTags.includes(cleanNewTag)) {
+        if (knownTags.includes(newSearchTag.label)) {
           newTagExistsInGlobal = true;
         }
       }
@@ -795,41 +821,45 @@ export const useTagManagement = (
           if (currentTagsData) {
             // find the equivalence group containing oldTag (using the latest data)
             const currentOldRepresentative = getRepresentativeTag(
-              oldTag,
+              oldSearchTag,
               currentTagsData.equivalenceGroups
             );
             const currentOldGroup = currentTagsData.equivalenceGroups.find(
-              (g) => g.idendifyTag === currentOldRepresentative
+              (g) => tagsEqual(g.idendifyTag, currentOldRepresentative)
             );
 
             if (currentOldGroup) {
               // if newTag is already in the same equivalence group, no group update is needed
-              if (currentOldGroup.tagGroup.includes(cleanNewTag)) {
+              if (tagArrayIncludes(currentOldGroup.tagGroup, newSearchTag)) {
                 // newTag is already in the equivalence group; use the canonical tag
                 tagToAdd = currentOldGroup.idendifyTag;
               } else {
                 // if newTag is in another equivalence group, merge the two groups
                 const currentNewRepresentative = getRepresentativeTag(
-                  cleanNewTag,
+                  newSearchTag,
                   currentTagsData.equivalenceGroups
                 );
                 const currentNewGroup = currentTagsData.equivalenceGroups.find(
-                  (g) => g.idendifyTag === currentNewRepresentative
+                  (g) => tagsEqual(g.idendifyTag, currentNewRepresentative)
                 );
 
-                if (currentNewGroup && currentNewGroup.idendifyTag !== currentOldGroup.idendifyTag) {
+                if (currentNewGroup && !tagsEqual(currentNewGroup.idendifyTag, currentOldGroup.idendifyTag)) {
                   // merge two equivalence groups: add every tag from newTag's group into oldTag's group
-                  const mergedTagGroup = [
-                    ...new Set([
-                      ...currentOldGroup.tagGroup.filter((t) => t !== oldTag), // remove oldTag
-                      ...currentNewGroup.tagGroup, // add every tag from newTag's group
-                      cleanNewTag, // ensure newTag is in the list
-                    ]),
-                  ];
+                  const mergedTagGroupMap = new Map<string, Tag>();
+                  // remove oldTag
+                  currentOldGroup.tagGroup
+                    .filter((t) => !tagsEqual(t, oldSearchTag))
+                    .forEach(t => mergedTagGroupMap.set(t.label, t));
+                  // add every tag from newTag's group
+                  currentNewGroup.tagGroup.forEach(t => mergedTagGroupMap.set(t.label, t));
+                  // ensure newTag is in the list
+                  mergedTagGroupMap.set(newSearchTag.label, newSearchTag);
+                  
+                  const mergedTagGroup = Array.from(mergedTagGroupMap.values());
                   
                   // update the equivalence group: remove oldTag, add every tag from newTag's group
                   const updatedGroups = currentTagsData.equivalenceGroups
-                    .filter((g) => g.idendifyTag !== currentOldGroup.idendifyTag && g.idendifyTag !== currentNewGroup.idendifyTag)
+                    .filter((g) => !tagsEqual(g.idendifyTag, currentOldGroup.idendifyTag) && !tagsEqual(g.idendifyTag, currentNewGroup.idendifyTag))
                     .concat({
                       idendifyTag: currentOldGroup.idendifyTag, // keep the previous primary display tag
                       tagGroup: mergedTagGroup,
@@ -844,13 +874,18 @@ export const useTagManagement = (
                   tagToAdd = currentOldGroup.idendifyTag;
                 } else {
                   // newTag is not in any equivalence group; add newTag to oldTag's group
-                  const updatedTagGroup = [
-                    ...currentOldGroup.tagGroup.filter((t) => t !== oldTag), // remove oldTag
-                    cleanNewTag, // add newTag
-                  ];
+                  const updatedTagGroupMap = new Map<string, Tag>();
+                  // remove oldTag
+                  currentOldGroup.tagGroup
+                    .filter((t) => !tagsEqual(t, oldSearchTag))
+                    .forEach(t => updatedTagGroupMap.set(t.label, t));
+                  // add newTag
+                  updatedTagGroupMap.set(newSearchTag.label, newSearchTag);
+                  
+                  const updatedTagGroup = Array.from(updatedTagGroupMap.values());
                   
                   const updatedGroups = currentTagsData.equivalenceGroups.map((g) =>
-                    g.idendifyTag === currentOldGroup.idendifyTag
+                    tagsEqual(g.idendifyTag, currentOldGroup.idendifyTag)
                       ? { ...g, tagGroup: updatedTagGroup }
                       : g
                   );
@@ -874,7 +909,7 @@ export const useTagManagement = (
 
       // if newTag does not exist in global tags, add it
       if (!newTagExistsInGlobal) {
-        await updateGlobalTags(cleanNewTag);
+        await updateGlobalTags(newSearchTag);
         // reload tag data
         if (window.electron?.loadGlobalTagsData) {
           const latestTagsData = await window.electron.loadGlobalTagsData();
@@ -888,7 +923,7 @@ export const useTagManagement = (
       // recompute tagToAdd using the updated tag data
       if (updatedTagsData) {
         const finalTagToAddRepresentative = getRepresentativeTag(
-          cleanNewTag,
+          newSearchTag,
           updatedTagsData.equivalenceGroups
         );
         tagToAdd = finalTagToAddRepresentative;
@@ -897,23 +932,27 @@ export const useTagManagement = (
       // oldTagsToReplace must reflect every equivalent tag before the group update
       // so that tags in the folder are replaced correctly
       // ensure oldTag itself is in oldTagsToReplace (even if it's no longer in the equivalence group)
-      if (!oldTagsToReplace.includes(oldTag)) {
-        oldTagsToReplace = [oldTag, ...oldTagsToReplace];
+      if (!oldTagsToReplace.some(t => tagsEqual(t, oldSearchTag))) {
+        oldTagsToReplace = [oldSearchTag, ...oldTagsToReplace];
       }
 
       // replace every equivalent tag with the new one (use the canonical tag if it's an equivalent)
       // remove every old equivalent tag from the folder and add the new canonical tag
-      const tagsAfterRemove = folderTags.tags.filter((t) => !oldTagsToReplace.includes(t));
+      const oldTagsLabelsSet = new Set(oldTagsToReplace.map(t => t.label));
+      const tagsAfterRemove = folderTags.tags.filter((t) => !oldTagsLabelsSet.has(t.label));
       
       // if tagToAdd is not in the post-removal list, add it
-      const finalTags = tagsAfterRemove.includes(tagToAdd) 
+      const tagToAddExists = tagArrayIncludes(tagsAfterRemove, tagToAdd);
+      const finalTags = tagToAddExists 
         ? tagsAfterRemove 
         : [...tagsAfterRemove, tagToAdd];
       
+      // dedupe and sort
+      const finalTagsMap = new Map<string, Tag>();
+      finalTags.forEach(t => finalTagsMap.set(t.label, t));
+      
       const newFolderTags: FolderTags = {
-        tags: finalTags
-          .filter((t, index, arr) => arr.indexOf(t) === index) // dedupe
-          .sort(),
+        tags: Array.from(finalTagsMap.values()).sort((a, b) => a.label.localeCompare(b.label)),
       };
 
       setFolderTagsCache((prev) => ({ ...prev, [nodeId]: newFolderTags }));
@@ -933,19 +972,19 @@ export const useTagManagement = (
   /**
    * Add a tag to multiple paths in bulk.
    * @param nodeIds - array of path node IDs
-   * @param tag - tag to add
+   * @param tag - tag to add (string or Tag)
    */
   const batchAddTag = useCallback(
-    async (nodeIds: string[], tag: string) => {
-      const cleanTag = tag.trim();
-      if (!cleanTag) return;
+    async (nodeIds: string[], tag: string | Tag) => {
+      const searchTag = typeof tag === 'string' ? stringToTag(tag.trim()) : tag;
+      if (!searchTag.label) return;
 
       // update the global tag list
-      await updateGlobalTags(cleanTag);
+      await updateGlobalTags(searchTag);
 
       // add a tag to each path
       for (const nodeId of nodeIds) {
-        await addTagToFolder(nodeId, cleanTag);
+        await addTagToFolder(nodeId, searchTag);
       }
     },
     [addTagToFolder, updateGlobalTags]
@@ -988,16 +1027,20 @@ export const useTagManagement = (
 
   /**
    * Sync-update a tag across all folders (when idendifyTag changes).
-   * @param oldIdendifyTag - previous primary display tag
-   * @param newIdendifyTag - new primary display tag
-   * @param tagGroup - all tags in the group
+   * @param oldIdendifyTag - previous primary display tag (string or Tag)
+   * @param newIdendifyTag - new primary display tag (string or Tag)
+   * @param tagGroup - all tags in the group (Tag array)
    */
   const syncTagToAllFolders = useCallback(
     async (
-      oldIdendifyTag: string,
-      newIdendifyTag: string,
-      tagGroup: string[]
+      oldIdendifyTag: string | Tag,
+      newIdendifyTag: string | Tag,
+      tagGroup: Tag[]
     ) => {
+      const oldTag = typeof oldIdendifyTag === 'string' ? stringToTag(oldIdendifyTag) : oldIdendifyTag;
+      const newTag = typeof newIdendifyTag === 'string' ? stringToTag(newIdendifyTag) : newIdendifyTag;
+      const tagGroupLabels = new Set(tagGroup.map(t => t.label));
+      
       // recursively process every directory node
       const processNode = async (node: FileNode): Promise<void> => {
         if (node.kind === 'directory') {
@@ -1013,16 +1056,23 @@ export const useTagManagement = (
           }
 
           // check whether it contains any tag in this tag group
-          const hasAnyTag = tagGroup.some((tag) =>
-            folderTags.tags.includes(tag)
+          const hasAnyTag = folderTags.tags.some((tag) =>
+            tagGroupLabels.has(tag.label)
           );
 
           if (hasAnyTag) {
             // replace every equivalent tag with the new idendifyTag
-            const updatedTags = folderTags.tags
-              .map((tag) => (tagGroup.includes(tag) ? newIdendifyTag : tag))
-              .filter((tag, index, arr) => arr.indexOf(tag) === index) // dedupe
-              .sort();
+            const updatedTagsMap = new Map<string, Tag>();
+            folderTags.tags.forEach((tag) => {
+              if (tagGroupLabels.has(tag.label)) {
+                updatedTagsMap.set(newTag.label, newTag);
+              } else {
+                updatedTagsMap.set(tag.label, tag);
+              }
+            });
+
+            const updatedTags = Array.from(updatedTagsMap.values())
+              .sort((a, b) => a.label.localeCompare(b.label));
 
             const newFolderTags: FolderTags = { tags: updatedTags };
 

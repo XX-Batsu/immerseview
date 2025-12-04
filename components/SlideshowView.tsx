@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from "react";
-import { FileNode, SlideShowState, GlobalTagsData } from "../types";
+import { FileNode, SlideShowState, GlobalTagsData, Tag } from "../types";
 import {
   Play,
   ArrowLeft,
@@ -8,14 +8,16 @@ import {
   Minimize2,
   X,
   Tag as TagIcon,
+  Trash2,
 } from "lucide-react";
 import { findMatchingRepresentatives } from "../utils/tagEquivalence";
 import { SlideshowDeleteTagDialog } from "./SlideshowDeleteTagDialog";
+import { SlideshowDeleteFolderDialog } from "./SlideshowDeleteFolderDialog";
 
 /**
  * Props for SlideshowView.
  */
-interface SlideshowViewProps {
+export interface SlideshowViewProps {
   /** Playback state. */
   slideshow: SlideShowState;
   /** Set playback state. */
@@ -25,9 +27,9 @@ interface SlideshowViewProps {
   /** Current preview image URL. */
   previewSrc: string | null;
   /** Tags on the current folder. */
-  currentTags: string[];
+  currentTags: Tag[];
   /** All tags on the current path (for the pause UI — same as currentTags). */
-  folderAllTags: string[];
+  folderAllTags: Tag[];
   /** Content of the tag input. */
   tagInput: string;
   /** Set the content of the tag input. */
@@ -62,6 +64,8 @@ interface SlideshowViewProps {
     tag: string,
     mode: "all" | "local"
   ) => Promise<boolean>;
+  /** Delete the current folder. */
+  onDeleteFolder?: (permanent: boolean) => Promise<void>;
   /** Resume playback (click the image area). */
   onResume: () => void;
 }
@@ -92,6 +96,7 @@ export const SlideshowView: React.FC<SlideshowViewProps> = ({
   onRemoveTag,
   onRemoveTagFromFolder,
   onRemoveTagFromFolderWithConfirm,
+  onDeleteFolder,
   onResume,
 }) => {
   // delete-tag confirmation-dialog state
@@ -100,9 +105,17 @@ export const SlideshowView: React.FC<SlideshowViewProps> = ({
     tag: string;
   } | null>(null);
 
+  // delete-folder confirmation-dialog state
+  const [deleteFolderConfirm, setDeleteFolderConfirm] = useState<{
+    isOpen: boolean;
+    folderName: string;
+  } | null>(null);
+
   // filter autocomplete suggestions (supports fuzzy search)
   const suggestions = useMemo(() => {
     if (!tagInput.trim()) return [];
+
+    const folderAllTagsLabels = new Set(folderAllTags.map(t => t.label));
 
     // if full tag data is available, use fuzzy search
     if (tagsData && tagsData.equivalenceGroups.length > 0) {
@@ -110,14 +123,16 @@ export const SlideshowView: React.FC<SlideshowViewProps> = ({
         tagInput,
         tagsData.equivalenceGroups
       );
-      return matched.filter((t) => !folderAllTags.includes(t));
+      return matched
+        .map(t => t.label)
+        .filter((label) => !folderAllTagsLabels.has(label));
     }
 
     // otherwise use simple substring matching
     return knownTags.filter(
       (t) =>
         t.toLowerCase().includes(tagInput.toLowerCase()) &&
-        !folderAllTags.includes(t)
+        !folderAllTagsLabels.has(t)
     );
   }, [tagInput, knownTags, tagsData, folderAllTags]);
 
@@ -149,6 +164,33 @@ export const SlideshowView: React.FC<SlideshowViewProps> = ({
     // this function handles tag removal and cache updates; the UI updates automatically
     if (onRemoveTagFromFolderWithConfirm) {
       await onRemoveTagFromFolderWithConfirm(previewNode.parentId, tag, result);
+    }
+  };
+
+  // handle folder deletion
+  const handleDeleteFolder = () => {
+    if (!previewNode || !previewNode.parentId) return;
+    
+    // fetch the folder name
+    const folderName = previewNode.parentId.split('/').pop() || previewNode.parentId;
+    setDeleteFolderConfirm({ isOpen: true, folderName });
+  };
+
+  // handle the delete-folder confirmation result
+  const handleDeleteFolderConfirmResult = async (
+    result: "trash" | "permanent" | "cancel"
+  ) => {
+    if (!deleteFolderConfirm) return;
+
+    setDeleteFolderConfirm(null);
+
+    if (result === "cancel") {
+      return;
+    }
+
+    // call the delete-folder function
+    if (onDeleteFolder) {
+      await onDeleteFolder(result === "permanent");
     }
   };
 
@@ -229,12 +271,12 @@ export const SlideshowView: React.FC<SlideshowViewProps> = ({
               {folderAllTags.length > 0 ? (
                 folderAllTags.map((tag) => (
                   <span
-                    key={tag}
+                    key={tag.label}
                     className="bg-gray-700 px-2 py-1 rounded text-sm flex items-center gap-1"
                   >
-                    {tag}
+                    {tag.label}
                     <button
-                      onClick={() => handleRemoveTag(tag)}
+                      onClick={() => handleRemoveTag(tag.label)}
                       className="hover:text-red-400 transition-colors"
                     >
                       <X size={12} />
@@ -314,6 +356,15 @@ export const SlideshowView: React.FC<SlideshowViewProps> = ({
               </div>
 
               <div className="flex items-center gap-3">
+                {onDeleteFolder && previewNode?.parentId && (
+                  <button
+                    onClick={handleDeleteFolder}
+                    className="p-2 bg-red-600 rounded-full hover:bg-red-500 shadow-lg shadow-red-900/50"
+                    title="刪除資料夾"
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                )}
                 <button
                   onClick={() =>
                     setSlideshow((prev) => ({ ...prev, isPaused: false }))
@@ -345,6 +396,15 @@ export const SlideshowView: React.FC<SlideshowViewProps> = ({
           isOpen={deleteTagConfirm.isOpen}
           tag={deleteTagConfirm.tag}
           onResult={handleDeleteTagConfirmResult}
+        />
+      )}
+
+      {}
+      {deleteFolderConfirm && (
+        <SlideshowDeleteFolderDialog
+          isOpen={deleteFolderConfirm.isOpen}
+          folderName={deleteFolderConfirm.folderName}
+          onResult={handleDeleteFolderConfirmResult}
         />
       )}
     </div>

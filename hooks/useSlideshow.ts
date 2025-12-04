@@ -42,7 +42,7 @@ export const useSlideshow = (
   /** Auto-advance timer ID. */
   const timerRef = useRef<number | null>(null);
   /** Ref to the navigate function (for use inside timers). */
-  const navigateRef = useRef<(direction: 'next' | 'prev') => void>();
+  const navigateRef = useRef<((direction: 'next' | 'prev') => void) | undefined>(undefined);
 
   // ========== Playlist generation ==========
 

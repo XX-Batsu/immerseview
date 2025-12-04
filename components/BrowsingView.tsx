@@ -11,10 +11,12 @@ import {
   SlideShowState,
   FolderTags,
   GlobalTagsData,
+  Tag,
 } from "../types";
 import { TreeNode } from "./TreeNode";
 import { ContextMenu, MenuItem } from "./ContextMenu";
 import { TagEditDialog } from "./TagEditDialog";
+import { DeleteFolderDialog } from "./DeleteFolderDialog";
 import {
   Play,
   CheckSquare,
@@ -53,7 +55,7 @@ interface BrowsingViewProps {
   /** Current preview image URL. */
   previewSrc: string | null;
   /** Tags on the current folder. */
-  currentTags: string[];
+  currentTags: Tag[];
   /** Tag-filter input. */
   tagFilter: string;
   /** Set the tag-filter value. */
@@ -98,6 +100,11 @@ interface BrowsingViewProps {
   onRemoveNode?: (nodeId: string) => void;
   /** Delete a file (move to trash). */
   onDeleteFile?: (nodeId: string) => void;
+  /** Delete a folder (directory/folder/drive). */
+  onDeleteFolder?: (
+    nodeId: string,
+    mode: "directory" | "folder" | "permanent"
+  ) => Promise<void>;
   /** Open the tag-manager window. */
   onOpenTagManager?: () => void;
   /** Globally known tags (for autocomplete; canonical tags only). */
@@ -162,6 +169,7 @@ export const BrowsingView: React.FC<BrowsingViewProps> = ({
   onRemoveRootNode,
   onRemoveNode,
   onDeleteFile,
+  onDeleteFolder,
   onOpenTagManager,
   knownTags,
   tagsData,
@@ -187,6 +195,14 @@ export const BrowsingView: React.FC<BrowsingViewProps> = ({
     targetNodeIds?: string[];
   } | null>(null);
 
+  // delete-folder dialog state
+  const [deleteFolderDialog, setDeleteFolderDialog] = useState<{
+    isOpen: boolean;
+    nodeId: string;
+    folderName: string;
+    isRootNode: boolean;
+  } | null>(null);
+
   // drag-select related state
   const [isDraggingSelect, setIsDraggingSelect] = useState(false);
   // use a ref to track drag state and avoid closure issues
@@ -204,6 +220,13 @@ export const BrowsingView: React.FC<BrowsingViewProps> = ({
   const [showSuggestions, setShowSuggestions] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const suggestionsRef = useRef<HTMLDivElement>(null);
+
+  // responsive button-label display: show text depending on sidebar width
+  const [showButtonText, setShowButtonText] = useState(true);
+  useEffect(() => {
+    // when the sidebar is narrower than 240px, show icons only
+    setShowButtonText(sidebarWidth >= 240);
+  }, [sidebarWidth]);
 
   /**
    * Get the node under the cursor.
@@ -635,12 +658,12 @@ export const BrowsingView: React.FC<BrowsingViewProps> = ({
       // add the "Tags" expandable submenu option
       if (tags.length > 0) {
         const tagSubmenu: MenuItem[] = tags.map((tag) => ({
-          label: tag,
+          label: tag.label,
           submenu: [
             {
               label: "刪除",
               onClick: async () => {
-                await onRemoveTagFromFolder(node.id, tag);
+                await onRemoveTagFromFolder(node.id, tag.label);
                 setContextMenu(null);
               },
             },
@@ -696,14 +719,18 @@ export const BrowsingView: React.FC<BrowsingViewProps> = ({
       });
 
       items.push({
-        label: "移除",
+        label: "刪除",
         onClick: () => {
-          if (isRootNode && onRemoveRootNode) {
-            onRemoveRootNode(node.id);
-          } else if (!isRootNode && onRemoveNode) {
-            onRemoveNode(node.id);
-          }
           setContextMenu(null);
+          // use setTimeout to ensure the ContextMenu is removed from the DOM first
+          setTimeout(() => {
+            setDeleteFolderDialog({
+              isOpen: true,
+              nodeId: node.id,
+              folderName: node.name,
+              isRootNode,
+            });
+          }, 50);
         },
       });
     } else if (node.kind === "file") {
@@ -821,40 +848,41 @@ export const BrowsingView: React.FC<BrowsingViewProps> = ({
             )}
           </div>
 
-          <div className="flex flex-col gap-2 mb-2">
-            <div className="flex gap-2">
-              <button
-                onClick={onImport}
-                className="flex-1 flex items-center justify-center gap-2 bg-gray-800 hover:bg-gray-700 text-white py-2 px-4 rounded-md transition-colors border border-gray-700"
-              >
-                <FolderOpen size={18} /> Import
-              </button>
-              <button
-                onClick={onToggleSelectAll}
-                className="flex-1 flex items-center justify-center gap-2 bg-gray-800 hover:bg-gray-700 text-white py-2 px-4 rounded-md transition-colors border border-gray-700"
-                title="全選/取消全選"
-              >
-                <CheckSquare size={18} />
-              </button>
-            </div>
-            <div className="flex gap-2">
-              <button
-                onClick={onClearAllPaths}
-                className="flex-1 flex items-center justify-center gap-2 bg-red-800 hover:bg-red-700 text-white py-2 px-3 rounded-md transition-colors border border-red-700 text-sm"
-                title="清除所有已匯入的路徑"
-                disabled={rootNodes.length === 0}
-              >
-                <X size={16} /> 清除
-              </button>
-              <button
-                onClick={onCollapseAllFolders}
-                className="flex-1 flex items-center justify-center gap-2 bg-gray-800 hover:bg-gray-700 text-white py-2 px-3 rounded-md transition-colors border border-gray-700 text-sm"
-                title="收起所有已展開的資料夾"
-                disabled={config.expandedFolderIds.size === 0}
-              >
-                <ChevronUp size={16} /> 收起
-              </button>
-            </div>
+          <div className="flex gap-2 mb-2">
+            <button
+              onClick={onImport}
+              className="flex-1 flex items-center justify-center gap-1.5 bg-gray-800 hover:bg-gray-700 text-white py-2 px-2 rounded-md transition-colors border border-gray-700 text-sm whitespace-nowrap min-w-0"
+              title="Import"
+            >
+              <FolderOpen size={16} className="flex-shrink-0" />
+              {showButtonText && <span>Import</span>}
+            </button>
+            <button
+              onClick={onToggleSelectAll}
+              className="flex-1 flex items-center justify-center gap-1.5 bg-gray-800 hover:bg-gray-700 text-white py-2 px-2 rounded-md transition-colors border border-gray-700 text-sm whitespace-nowrap min-w-0"
+              title="全選/取消全選"
+            >
+              <CheckSquare size={16} className="flex-shrink-0" />
+              {showButtonText && <span>全選</span>}
+            </button>
+            <button
+              onClick={onClearAllPaths}
+              className="flex-1 flex items-center justify-center gap-1.5 bg-red-800 hover:bg-red-700 text-white py-2 px-2 rounded-md transition-colors border border-red-700 text-sm whitespace-nowrap min-w-0"
+              title="清除所有已匯入的路徑"
+              disabled={rootNodes.length === 0}
+            >
+              <X size={16} className="flex-shrink-0" />
+              {showButtonText && <span>清除</span>}
+            </button>
+            <button
+              onClick={onCollapseAllFolders}
+              className="flex-1 flex items-center justify-center gap-1.5 bg-gray-800 hover:bg-gray-700 text-white py-2 px-2 rounded-md transition-colors border border-gray-700 text-sm whitespace-nowrap min-w-0"
+              title="收起所有已展開的資料夾"
+              disabled={config.expandedFolderIds.size === 0}
+            >
+              <ChevronUp size={16} className="flex-shrink-0" />
+              {showButtonText && <span>收起</span>}
+            </button>
           </div>
         </div>
 
@@ -944,9 +972,22 @@ export const BrowsingView: React.FC<BrowsingViewProps> = ({
               />
             </div>
 
-            <div className="flex justify-between items-center">
-              <span className="text-sm">Auto-Flip</span>
-              <div className="flex items-center gap-2">
+            {onOpenTagManager && (
+              <div className="flex gap-2">
+                <button
+                  onClick={onOpenTagManager}
+                  className="flex-1 py-2 bg-gray-800 hover:bg-gray-700 text-white rounded flex items-center justify-center gap-1.5 transition-colors border border-gray-700 text-xs whitespace-nowrap min-w-0"
+                  title="標籤總管理"
+                >
+                  <Tag size={14} className="flex-shrink-0" />
+                  {showButtonText && <span>標籤管理</span>}
+                </button>
+              </div>
+            )}
+
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-sm flex-shrink-0">Auto-Flip</span>
+              <div className="flex items-center gap-2 flex-shrink-0">
                 <input
                   type="number"
                   value={config.autoPageSeconds}
@@ -973,35 +1014,7 @@ export const BrowsingView: React.FC<BrowsingViewProps> = ({
                 />
                 <span className="text-xs text-gray-500">sec</span>
               </div>
-            </div>
-
-            <div className="flex gap-2">
-              <button
-                onClick={() => setConfig({ ...config, playMode: "sequential" })}
-                className={`flex-1 py-2 rounded flex items-center justify-center gap-2 text-xs ${
-                  config.playMode === "sequential"
-                    ? "bg-blue-600 text-white"
-                    : "bg-gray-800 text-gray-400"
-                }`}
-              >
-                <Repeat size={14} /> Sequential
-              </button>
-              <button
-                onClick={() =>
-                  setConfig({ ...config, playMode: "random-folder" })
-                }
-                className={`flex-1 py-2 rounded flex items-center justify-center gap-2 text-xs ${
-                  config.playMode === "random-folder"
-                    ? "bg-purple-600 text-white"
-                    : "bg-gray-800 text-gray-400"
-                }`}
-              >
-                <Shuffle size={14} /> Random Dir
-              </button>
-            </div>
-
-            <div className="flex items-center justify-between">
-              <span className="text-sm">讀完後自動取消勾選</span>
+              <span className="text-sm flex-shrink-0">閱畢消勾</span>
               <button
                 onClick={() =>
                   setConfig({
@@ -1009,7 +1022,7 @@ export const BrowsingView: React.FC<BrowsingViewProps> = ({
                     autoDeselectReadFolders: !config.autoDeselectReadFolders,
                   })
                 }
-                className={`w-12 h-6 rounded-full transition-colors ${
+                className={`w-12 h-6 rounded-full transition-colors flex-shrink-0 ${
                   config.autoDeselectReadFolders ? "bg-blue-600" : "bg-gray-700"
                 }`}
               >
@@ -1024,22 +1037,41 @@ export const BrowsingView: React.FC<BrowsingViewProps> = ({
               </button>
             </div>
 
-            {onOpenTagManager && (
+            <div className="flex gap-2">
               <button
-                onClick={onOpenTagManager}
-                className="w-full py-2 bg-gray-800 hover:bg-gray-700 text-white rounded flex items-center justify-center gap-2 transition-colors border border-gray-700"
-                title="標籤總管理"
+                onClick={onStartSlideshow}
+                className="flex-[8] py-3 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-bold rounded shadow-lg flex items-center justify-center gap-2 transition-all active:scale-95"
               >
-                <Tag size={16} /> 標籤管理
+                <Play size={18} fill="currentColor" /> Start Presentation
               </button>
-            )}
-
-            <button
-              onClick={onStartSlideshow}
-              className="w-full py-3 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-bold rounded shadow-lg flex items-center justify-center gap-2 transition-all active:scale-95"
-            >
-              <Play size={18} fill="currentColor" /> Start Presentation
-            </button>
+              <button
+                onClick={() =>
+                  setConfig({
+                    ...config,
+                    playMode:
+                      config.playMode === "sequential"
+                        ? "random-folder"
+                        : "sequential",
+                  })
+                }
+                className={`flex-[2] py-3 rounded shadow-lg flex items-center justify-center transition-all active:scale-95 ${
+                  config.playMode === "sequential"
+                    ? "bg-blue-600 hover:bg-blue-500 text-white"
+                    : "bg-purple-600 hover:bg-purple-500 text-white"
+                }`}
+                title={
+                  config.playMode === "sequential"
+                    ? "Sequential Mode"
+                    : "Random Dir Mode"
+                }
+              >
+                {config.playMode === "sequential" ? (
+                  <Repeat size={18} />
+                ) : (
+                  <Shuffle size={18} />
+                )}
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -1098,10 +1130,10 @@ export const BrowsingView: React.FC<BrowsingViewProps> = ({
               <div className="flex gap-2 hidden">
                 {currentTags.map((t) => (
                   <span
-                    key={t}
+                    key={t.label}
                     className="text-xs bg-gray-800 text-gray-300 px-2 py-0.5 rounded border border-gray-700"
                   >
-                    {t}
+                    {t.label}
                   </span>
                 ))}
               </div>
@@ -1175,6 +1207,27 @@ export const BrowsingView: React.FC<BrowsingViewProps> = ({
             />
           );
         })()}
+
+      {}
+      {deleteFolderDialog && onDeleteFolder && (
+        <DeleteFolderDialog
+          isOpen={deleteFolderDialog.isOpen}
+          folderName={deleteFolderDialog.folderName}
+          onResult={async (result) => {
+            if (result === "cancel") {
+              setDeleteFolderDialog(null);
+              return;
+            }
+
+            // call the delete function
+            await onDeleteFolder(
+              deleteFolderDialog.nodeId,
+              result as "directory" | "folder" | "permanent"
+            );
+            setDeleteFolderDialog(null);
+          }}
+        />
+      )}
     </div>
   );
 };

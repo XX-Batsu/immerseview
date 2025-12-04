@@ -185,6 +185,28 @@ ipcMain.handle('move-file-to-trash', async (_event, filePath) => {
   }
 });
 
+ipcMain.handle('move-folder-to-trash', async (_event, folderPath) => {
+  try {
+    // use Electron's shell.trashItem to move the folder to the trash
+    await shell.trashItem(folderPath);
+    return true;
+  } catch (e) {
+    console.error('Failed to move folder to trash', e);
+    return false;
+  }
+});
+
+ipcMain.handle('delete-folder-permanently', async (_event, folderPath) => {
+  try {
+    // permanently delete the folder (recursively)
+    await fsPromises.rm(folderPath, { recursive: true, force: true });
+    return true;
+  } catch (e) {
+    console.error('Failed to delete folder permanently', e);
+    return false;
+  }
+});
+
 ipcMain.handle('load-global-tags', async () => {
   try {
     const filePath = getGlobalTagsFilePath();

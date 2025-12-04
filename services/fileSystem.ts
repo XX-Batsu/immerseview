@@ -1,5 +1,6 @@
 
-import { FileNode, FolderTags, SUPPORTED_EXTENSIONS } from '../types';
+import { FileNode, FolderTags, SUPPORTED_EXTENSIONS, Tag } from '../types';
+import { stringToTag } from '../utils/tagEquivalence';
 
 const TAG_FILE_NAME = '.immerse_tags.json';
 
@@ -98,7 +99,7 @@ export async function scanDirectory(
 // Tagging System
 /**
  * Load folder tags.
- * Supports both the new format (FolderTags) and the legacy format for backward compatibility.
+ * Supports both the new format (FolderTags with Tag[]) and the legacy format for backward compatibility.
  */
 export async function loadFolderTags(dirHandle: FileSystemDirectoryHandle): Promise<FolderTags> {
   try {
@@ -107,12 +108,19 @@ export async function loadFolderTags(dirHandle: FileSystemDirectoryHandle): Prom
     const text = await file.text();
     const data = JSON.parse(text);
     
-    // check whether this is the new format (FolderTags)
+    // check whether this is the new format (FolderTags with Tag[])
     if (data && typeof data === 'object' && Array.isArray(data.tags)) {
-      return { tags: data.tags };
+      // check whether this is an array of Tag objects (new format)
+      if (data.tags.length > 0 && typeof data.tags[0] === 'object' && 'label' in data.tags[0]) {
+        return { tags: data.tags as Tag[] };
+      }
+      // legacy format: string[], convert to Tag[]
+      return { 
+        tags: (data.tags as string[]).map(label => stringToTag(label))
+      };
     }
     
-    // legacy format: collect tags from every file, merge-dedup, and use as the path's tags
+    // older legacy format: collect tags from every file, merge-dedup, and use as the path's tags
     if (data && typeof data === 'object') {
       const allTags = new Set<string>();
       for (const tags of Object.values(data)) {
@@ -120,7 +128,7 @@ export async function loadFolderTags(dirHandle: FileSystemDirectoryHandle): Prom
           tags.forEach((tag: string) => allTags.add(tag));
         }
       }
-      return { tags: Array.from(allTags).sort() };
+      return { tags: Array.from(allTags).map(label => stringToTag(label)).sort((a, b) => a.label.localeCompare(b.label)) };
     }
     
     return { tags: [] };

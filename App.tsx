@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from "react";
-import { FileNode, AppConfig, SlideShowState } from "./types";
+import { FileNode, AppConfig } from "./types";
 import {
   getFirstImage,
   getFirstImageFromSelectedIds,
@@ -98,6 +98,9 @@ export default function App() {
    */
   const uiState = useUIState(nodeOperations.nodeMap, setConfig, undefined);
 
+  // destructure setSidebarWidth first so it can be used in useAppState
+  const setSidebarWidth = uiState.setSidebarWidth;
+
   /**
    * Tag-management hook.
    * Handles adding/removing/editing tags, and the equivalent-tag system.
@@ -156,8 +159,9 @@ export default function App() {
   /**
    * App-state management hook.
    * Handles saving and restoring app state (selected folders, expanded state, window position, etc.).
+   * Note: this hook is mainly side-effects; its return value is not used.
    */
-  const appState = useAppState(
+  useAppState(
     rootNodes,
     setRootNodes,
     config,
@@ -168,7 +172,8 @@ export default function App() {
     nodeOperations.nodeMap,
     nodeOperations.addRootNode,
     loadFile,
-    setIsRestoringState
+    setIsRestoringState,
+    setSidebarWidth
   );
 
   // ========== Destructure functions and state from hooks ==========
@@ -182,8 +187,11 @@ export default function App() {
     removeRootNode, // remove a root node
     removeNodeFromParent, // remove the child from its parent
     deleteFile, // delete the file
+    deleteFolder, // delete the folder
     handleImport: handleImportBase, // import folders (base version without tag collection)
-  } = nodeOperations;
+  } = nodeOperations as typeof nodeOperations & {
+    deleteFolder: (nodeId: string, permanent?: boolean) => Promise<boolean>;
+  };
 
   /** Tag-management functions and state. */
   const {
@@ -220,7 +228,6 @@ export default function App() {
     stopSlideshow, // stop playback
     navigate, // navigation during slideshow mode
     navigatePreview, // navigation outside slideshow mode
-    getAllSelectedImages, // fetch every image across the selected folders
     currentFolderIndex, // current folder index
     folderStartIndex, // start index of the current folder
     folderBoundariesRef, // folder-boundary ref
@@ -230,7 +237,6 @@ export default function App() {
   /** UI-state functions and state. */
   const {
     sidebarWidth, // sidebar width
-    setSidebarWidth, // set the sidebar width
     sidebarRef, // sidebar ref
     treeContainerRef, // tree-container ref
     highlightedNodeId, // currently highlighted node ID
@@ -396,7 +402,7 @@ export default function App() {
     setSlideshow,
     navigate,
     navigatePreview,
-    stopSlideshow,
+    () => stopSlideshow(isFullscreen),
     resetTimer
   );
 
@@ -464,9 +470,283 @@ export default function App() {
       !isFullscreen &&
       !isInitializingFullscreen.current
     ) {
-      stopSlideshow();
+      stopSlideshow(false);
     }
   }, [isFullscreen, slideshow.isActive, stopSlideshow]);
+
+  // ========== Handle folder deletion ==========
+
+  /**
+   * Handle deleting a directory (from the directory-panel context menu).
+   * Supports three modes: directory, folder, and drive.
+   */
+  const handleDeleteFolder = useCallback(
+    async (nodeId: string, mode: "directory" | "folder" | "permanent") => {
+      const node = nodeOperations.nodeMap.current.get(nodeId);
+      if (!node || node.kind !== "directory") {
+        return;
+      }
+
+      // collect every tag under this directory and its descendants
+      const folderTagsSet = await collectAllTagsFromNode(node);
+      const tagsToCheck: string[] = Array.from(folderTagsSet);
+
+      // check whether these tags are used in any other folders
+      // if the tag is only used in this folder, remove it from the global record file
+      const tagsOnlyInThisFolder = new Set<string>();
+
+      for (const tag of tagsToCheck) {
+        let foundInOtherFolders = false;
+
+        // check every root node except the current directory
+        for (const rootNode of rootNodes) {
+          // skip the current directory and its descendants
+          if (rootNode.id === nodeId || rootNode.id.startsWith(nodeId + "/")) {
+            continue;
+          }
+
+          // recursively check whether the tag is used in other folders
+          const checkNode = (n: FileNode): boolean => {
+            if (n.kind === "directory") {
+              const tags = folderTagsCache[n.id]?.tags || [];
+              // check whether any tag's label matches
+              if (tags.some(t => t.label === tag)) {
+                return true;
+              }
+              if (n.children) {
+                return n.children.some(checkNode);
+              }
+            }
+            return false;
+          };
+
+          if (checkNode(rootNode)) {
+            foundInOtherFolders = true;
+            break;
+          }
+        }
+
+        if (!foundInOtherFolders) {
+          tagsOnlyInThisFolder.add(tag);
+        }
+      }
+
+      // remove tags from the global record file that are only used in this folder
+      if (
+        tagsOnlyInThisFolder.size > 0 &&
+        window.electron?.loadGlobalTagsData &&
+        window.electron?.saveGlobalTagsData
+      ) {
+        try {
+          const currentTagsData = await window.electron.loadGlobalTagsData();
+          if (currentTagsData) {
+            // remove the equivalence group for tags that are only used in this folder
+            const updatedGroups = currentTagsData.equivalenceGroups.filter(
+              (group) => {
+                // check whether any tag in the equivalence group is in tagsOnlyInThisFolder
+                return !group.tagGroup.some((t) => tagsOnlyInThisFolder.has(t));
+              }
+            );
+
+            // update tag data
+            const updatedTags = new Set<string>();
+            updatedGroups.forEach((group) => {
+              group.tagGroup.forEach((t) => updatedTags.add(t));
+            });
+
+            const updatedData = {
+              version: 2,
+              tags: Array.from(updatedTags).sort(),
+              equivalenceGroups: updatedGroups,
+              tagToGroupMap: {} as Record<string, string>,
+            };
+
+            // rebuild tagToGroupMap
+            updatedGroups.forEach((group) => {
+              group.tagGroup.forEach((tag) => {
+                updatedData.tagToGroupMap[tag] = group.idendifyTag;
+              });
+            });
+
+            await window.electron.saveGlobalTagsData(updatedData);
+
+            // update local state
+            const representativeTags = updatedGroups
+              .map((g) => g.idendifyTag)
+              .sort();
+            handleTagsUpdated(representativeTags);
+          }
+        } catch (error) {
+          console.error("從 global 記錄檔移除標籤時發生錯誤:", error);
+        }
+      }
+
+      // perform the matching delete operation for the mode
+      if (mode === "directory") {
+        // only remove from the directory panel
+        const isRootNode = rootNodes.some((n) => n.id === nodeId);
+        if (isRootNode) {
+          removeRootNode(nodeId);
+        } else {
+          removeNodeFromParent(nodeId);
+        }
+      } else {
+        // folder/drive mode: need to delete the directory on disk
+        if (!node.path) {
+          alert("無法刪除：該目錄沒有路徑信息");
+          return;
+        }
+
+        const permanent = mode === "permanent";
+        const success = await deleteFolder(nodeId, permanent);
+
+        if (!success) {
+          return;
+        }
+
+        // deleteFolder already handles removal from the directory panel
+      }
+    },
+    [
+      nodeOperations.nodeMap,
+      collectAllTagsFromNode,
+      rootNodes,
+      folderTagsCache,
+      removeRootNode,
+      removeNodeFromParent,
+      deleteFolder,
+      handleTagsUpdated,
+    ]
+  );
+
+  /**
+   * Handle deleting the currently playing folder.
+   * While paused in slideshow mode, deletes the current file's folder and switches to the first file of the next folder.
+   */
+  const handleDeleteCurrentFolder = useCallback(
+    async (permanent: boolean) => {
+      if (!previewNode || !previewNode.parentId) return;
+
+      const folderId = previewNode.parentId;
+      const folderNode = nodeOperations.nodeMap.current.get(folderId);
+      if (!folderNode || folderNode.kind !== "directory" || !folderNode.path) {
+        return;
+      }
+
+      // perform the delete
+      const success = await deleteFolder(folderId, permanent);
+      if (!success) {
+        return;
+      }
+
+      // remove every file belonging to this folder from the playlist
+      setSlideshow((prev) => {
+        if (!prev.isActive || !prev.playlist.length) return prev;
+
+        // filter out files belonging to this folder
+        const newPlaylist = prev.playlist.filter(
+          (file) => file.parentId !== folderId
+        );
+
+        // if the playlist is empty, stop playback
+        if (newPlaylist.length === 0) {
+          return { ...prev, isActive: false };
+        }
+
+        // recompute folder boundaries
+        const newBoundaries: number[] = [0];
+        let currentFolderId: string | undefined = undefined;
+
+        for (let i = 0; i < newPlaylist.length; i++) {
+          const file = newPlaylist[i];
+          if (file.parentId !== currentFolderId) {
+            if (currentFolderId !== undefined) {
+              newBoundaries.push(i);
+            }
+            currentFolderId = file.parentId;
+          }
+        }
+
+        // update folder boundaries
+        folderBoundariesRef.current = newBoundaries;
+
+        // find the first file of the next folder
+        let nextIndex = 0;
+
+        // if the current file belongs to the deleted folder, find the first file of the next folder
+        const currentFile = prev.playlist[prev.currentIndex];
+        if (currentFile?.parentId === folderId) {
+          // find the current folder's index in the original playlist
+          const oldBoundaries = folderBoundariesRef.current;
+          let currentFolderIdx = 0;
+          for (let i = oldBoundaries.length - 1; i >= 0; i--) {
+            if (prev.currentIndex >= oldBoundaries[i]) {
+              currentFolderIdx = i;
+              break;
+            }
+          }
+
+          // find the index of the next folder
+          let nextFolderIdx = currentFolderIdx;
+
+          // if the next folder index is out of range, wrap to the first folder
+          if (nextFolderIdx >= newBoundaries.length) {
+            nextFolderIdx = 0;
+          }
+
+          // get the index of the first file in the next folder
+          if (nextFolderIdx < newBoundaries.length) {
+            nextIndex = newBoundaries[nextFolderIdx];
+          } else if (newBoundaries.length > 0) {
+            // if none is found, use the first file of the first folder
+            nextIndex = newBoundaries[0];
+          } else {
+            // if there are no folders left, use the first file
+            nextIndex = 0;
+          }
+        } else {
+          // if the current file does not belong to the deleted folder, adjust the index
+          // count how many files in the deleted folder precede the current index
+          const deletedBefore = prev.playlist
+            .slice(0, prev.currentIndex)
+            .filter((file) => file.parentId === folderId).length;
+          nextIndex = prev.currentIndex - deletedBefore;
+
+          // clamp the index to the valid range
+          if (nextIndex < 0) nextIndex = 0;
+          if (nextIndex >= newPlaylist.length) {
+            // if the adjusted index is out of range, use the last file
+            nextIndex = newPlaylist.length - 1;
+          }
+        }
+
+        // update the current folder index
+        let newFolderIdx = 0;
+        for (let i = newBoundaries.length - 1; i >= 0; i--) {
+          if (nextIndex >= newBoundaries[i]) {
+            newFolderIdx = i;
+            break;
+          }
+        }
+
+        // update folder-index state (must stay in sync with useSlideshow)
+        // we update via setSlideshow here, but the folder-index update needs to be handled inside useSlideshow
+        // update the playlist and current index for now; folder index will auto-update on the next navigation
+
+        // load the next file
+        if (newPlaylist[nextIndex]) {
+          loadFile(newPlaylist[nextIndex]);
+        }
+
+        return {
+          ...prev,
+          playlist: newPlaylist,
+          currentIndex: nextIndex,
+        };
+      });
+    },
+    [previewNode, deleteFolder, setSlideshow, loadFile, folderBoundariesRef]
+  );
 
   // ========== Render helpers ==========
 
@@ -524,9 +804,9 @@ export default function App() {
     /**
      * Get all tags on the folder of the currently previewed file.
      * Used by the pause UI in slideshow mode.
-     * @returns tag array
+     * @returns tag array (Tag[])
      */
-    const getFolderAllTags = (): string[] => {
+    const getFolderAllTags = (): Tag[] => {
       if (!previewNode || !previewNode.parentId) return [];
       const parentId = previewNode.parentId;
       const folderTags = folderTagsCache[parentId] || { tags: [] };
@@ -551,13 +831,14 @@ export default function App() {
         progress={progress}
         countdown={countdown}
         onMouseDown={handleSlideshowMouse}
-        onStop={stopSlideshow}
+        onStop={() => stopSlideshow(isFullscreen)}
         onNavigate={navigate}
         onToggleFullscreen={toggleFullscreen}
         onAddTag={handleAddTag}
         onRemoveTag={handleRemoveTag}
         onRemoveTagFromFolder={handleRemoveTagFromFolder}
         onRemoveTagFromFolderWithConfirm={removeTagFromFolderDirect}
+        onDeleteFolder={handleDeleteCurrentFolder}
         onResume={() => {
           setSlideshow((prev) => ({ ...prev, isPaused: false }));
           resetTimer();
@@ -609,6 +890,7 @@ export default function App() {
         onRemoveRootNode={removeRootNode}
         onRemoveNode={removeNodeFromParent}
         onDeleteFile={deleteFile}
+        onDeleteFolder={handleDeleteFolder}
         onOpenTagManager={openTagManager}
         knownTags={knownTags}
         tagsData={tagsData}
@@ -627,6 +909,7 @@ export default function App() {
         onDeleteTag={handleDeleteTag}
         onTagsUpdated={handleTagsUpdated}
         syncTagToAllFolders={syncTagToAllFolders}
+        removeTagFromAllFolders={tagManagement.removeTagFromAllFolders}
       />
       {deleteTagConfirm && (
         <DeleteTagConfirmDialog

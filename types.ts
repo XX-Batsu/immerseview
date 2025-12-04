@@ -10,8 +10,23 @@ export interface FileNode {
   parentId?: string; // ID of the parent folder
 }
 
+/**
+ * Tag type.
+ * Supports multiple Japanese representations.
+ */
+export interface Tag {
+  /** The tag's primary display text (was originally a plain string). */
+  label: string;
+  /** Optional: Japanese hiragana. */
+  hira?: string;
+  /** Optional: Japanese katakana. */
+  kata?: string;
+  /** Optional: Japanese romaji. */
+  romaji?: string;
+}
+
 export interface FolderTags {
-  tags: string[];
+  tags: Tag[];
 }
 
 /**
@@ -20,9 +35,9 @@ export interface FolderTags {
  */
 export interface TagEquivalenceGroup {
   /** Primary display tag (for display; usually the first element of tagGroup). */
-  idendifyTag: string;
+  idendifyTag: Tag;
   /** All equivalent tags (including the primary display tag). */
-  tagGroup: string[];
+  tagGroup: Tag[];
 }
 
 /**
@@ -33,11 +48,11 @@ export interface GlobalTagsData {
   /** Version number. */
   version: number;
   /** Full tag list (flattened, for backward compatibility). */
-  tags: string[];
+  tags: Tag[];
   /** Equivalent-tag group. */
   equivalenceGroups: TagEquivalenceGroup[];
-  /** Tag -> canonical-tag map (for quick lookup). */
-  tagToGroupMap: Record<string, string>;
+  /** Tag -> canonical-tag map (for quick lookup, keyed by label). */
+  tagToGroupMap: Record<string, Tag>;
 }
 
 export interface AppConfig {
@@ -70,8 +85,10 @@ export interface ElectronBridge {
   getWindowBounds: () => Promise<{ x: number; y: number; width: number; height: number } | null>;
   setWindowBounds: (bounds: { x: number; y: number; width: number; height: number }) => Promise<boolean>;
   moveFileToTrash: (filePath: string) => Promise<boolean>;
-  loadGlobalTags: () => Promise<string[]>;
-  saveGlobalTags: (tags: string[]) => Promise<boolean>;
+  moveFolderToTrash: (folderPath: string) => Promise<boolean>;
+  deleteFolderPermanently: (folderPath: string) => Promise<boolean>;
+  loadGlobalTags: () => Promise<string[]>; // backward compatibility: return an array of labels
+  saveGlobalTags: (tags: string[]) => Promise<boolean>; // backward compatibility: accept an array of labels
   loadGlobalTagsData: () => Promise<GlobalTagsData | null>;
   saveGlobalTagsData: (data: GlobalTagsData) => Promise<boolean>;
 }

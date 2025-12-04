@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo } from "react";
 import { X } from "lucide-react";
-import { GlobalTagsData } from "../types";
-import { findMatchingRepresentatives } from "../utils/tagEquivalence";
+import { GlobalTagsData, Tag } from "../types";
+import { findMatchingRepresentatives, tagToString } from "../utils/tagEquivalence";
 
 /**
  * Props for TagEditDialog.
@@ -22,7 +22,7 @@ interface TagEditDialogProps {
   /** Complete tag data (including equivalence relations, for fuzzy search). */
   tagsData?: GlobalTagsData | null;
   /** Tags already present on the current path (used to show existing tags). */
-  existingTags?: string[];
+  existingTags?: Tag[];
 }
 
 /**
@@ -112,15 +112,19 @@ export const TagEditDialog: React.FC<TagEditDialogProps> = ({
   const suggestions = useMemo(() => {
     if (!tagInput.trim()) return [];
 
+    const existingLabels = new Set((existingTags || []).map(t => t.label));
+
     // if full tag data is available, use fuzzy search
     if (tagsData && tagsData.equivalenceGroups.length > 0) {
       const matched = findMatchingRepresentatives(
         tagInput,
         tagsData.equivalenceGroups
       );
-      return matched.filter(
-        (t) => t !== tagInput.trim() && !existingTags.includes(t)
-      );
+      return matched
+        .map(t => t.label)
+        .filter(
+          (label) => label !== tagInput.trim() && !existingLabels.has(label)
+        );
     }
 
     // otherwise use simple substring matching
@@ -128,7 +132,7 @@ export const TagEditDialog: React.FC<TagEditDialogProps> = ({
       (t) =>
         t.toLowerCase().includes(tagInput.toLowerCase()) &&
         t !== tagInput.trim() &&
-        !existingTags.includes(t)
+        !existingLabels.has(t)
     );
   }, [tagInput, knownTags, tagsData, existingTags]);
 

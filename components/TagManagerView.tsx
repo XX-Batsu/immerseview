@@ -9,12 +9,16 @@ import {
   ChevronRight,
   GripVertical,
 } from "lucide-react";
-import { GlobalTagsData, TagEquivalenceGroup } from "../types";
+import { GlobalTagsData, TagEquivalenceGroup, Tag } from "../types";
 import {
   findMatchingRepresentatives,
   getRepresentativeTags,
   updateEquivalenceGroups,
   getAllEquivalents,
+  tagToString,
+  tagsEqual,
+  tagArrayIncludes,
+  stringToTag,
 } from "../utils/tagEquivalence";
 
 /**
@@ -33,8 +37,10 @@ interface TagManagerViewProps {
   syncTagToAllFolders?: (
     oldIdendifyTag: string,
     newIdendifyTag: string,
-    tagGroup: string[]
+    tagGroup: Tag[]
   ) => Promise<void>;
+  /** Remove the tag from every folder. */
+  removeTagFromAllFolders?: (tag: string) => Promise<void>;
 }
 
 /**
@@ -47,6 +53,7 @@ export const TagManagerView: React.FC<TagManagerViewProps> = ({
   onDeleteTag,
   onTagsUpdated,
   syncTagToAllFolders,
+  removeTagFromAllFolders,
 }) => {
   const [tagsData, setTagsData] = useState<GlobalTagsData | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
@@ -181,9 +188,9 @@ export const TagManagerView: React.FC<TagManagerViewProps> = ({
       return;
     }
 
-    // check whether it already exists (case-sensitive)
-    const existingTags = new Set(tagsData.tags);
-    if (existingTags.has(trimmedInput)) {
+    // check whether it already exists (by label)
+    const existingLabels = new Set(tagsData.tags.map(t => t.label));
+    if (existingLabels.has(trimmedInput)) {
       setError("標籤已存在");
       setNewTagInput("");
       return;
@@ -193,9 +200,10 @@ export const TagManagerView: React.FC<TagManagerViewProps> = ({
     setError(null);
 
     // create a new equivalence group (single tag)
+    const newTag = stringToTag(trimmedInput);
     const newGroup: TagEquivalenceGroup = {
-      idendifyTag: trimmedInput,
-      tagGroup: [trimmedInput],
+      idendifyTag: newTag,
+      tagGroup: [newTag],
     };
 
     // update the data
@@ -238,8 +246,11 @@ export const TagManagerView: React.FC<TagManagerViewProps> = ({
     async (idendifyTag: string, tagToDelete: string) => {
       if (!tagsData) return;
 
+      const idendifyTagObj = stringToTag(idendifyTag);
+      const tagToDeleteObj = stringToTag(tagToDelete);
+      
       const group = tagsData.equivalenceGroups.find(
-        (g) => g.idendifyTag === idendifyTag
+        (g) => tagsEqual(g.idendifyTag, idendifyTagObj)
       );
       if (!group) return;
 
@@ -255,7 +266,7 @@ export const TagManagerView: React.FC<TagManagerViewProps> = ({
           }
           if (result === "all" || result === "local") {
             const updatedGroups = tagsData.equivalenceGroups.filter(
-              (g) => g.idendifyTag !== idendifyTag
+              (g) => !tagsEqual(g.idendifyTag, idendifyTagObj)
             );
             const updatedData = updateEquivalenceGroups(
               tagsData,
@@ -280,11 +291,11 @@ export const TagManagerView: React.FC<TagManagerViewProps> = ({
       setError(null);
 
       // remove the tag from tagGroup
-      const updatedTagGroup = group.tagGroup.filter((t) => t !== tagToDelete);
+      const updatedTagGroup = group.tagGroup.filter((t) => !tagsEqual(t, tagToDeleteObj));
 
       // if the deleted tag is the idendifyTag, use the first tag as the new idendifyTag
       const newIdendifyTag =
-        tagToDelete === idendifyTag ? updatedTagGroup[0] : idendifyTag;
+        tagsEqual(tagToDeleteObj, idendifyTagObj) ? updatedTagGroup[0] : idendifyTagObj;
 
       const updatedGroup: TagEquivalenceGroup = {
         idendifyTag: newIdendifyTag,
@@ -293,7 +304,7 @@ export const TagManagerView: React.FC<TagManagerViewProps> = ({
 
       // update the data
       const updatedGroups = tagsData.equivalenceGroups.map((g) =>
-        g.idendifyTag === idendifyTag ? updatedGroup : g
+        tagsEqual(g.idendifyTag, idendifyTagObj) ? updatedGroup : g
       );
       const updatedData = updateEquivalenceGroups(tagsData, updatedGroups);
 
@@ -332,21 +343,24 @@ export const TagManagerView: React.FC<TagManagerViewProps> = ({
         return;
       }
 
+      const idendifyTagObj = stringToTag(idendifyTag);
+      const newTag = stringToTag(trimmedInput);
+      
       const group = tagsData.equivalenceGroups.find(
-        (g) => g.idendifyTag === idendifyTag
+        (g) => tagsEqual(g.idendifyTag, idendifyTagObj)
       );
       if (!group) return;
 
       // check whether it already exists
-      if (group.tagGroup.includes(trimmedInput)) {
+      if (tagArrayIncludes(group.tagGroup, newTag)) {
         setError("標籤已存在於此組");
         setNewEquivalenceInput("");
         return;
       }
 
-      // check whether it's in another group (case-sensitive)
-      const existingTags = new Set(tagsData.tags);
-      if (existingTags.has(trimmedInput)) {
+      // check whether it's in another group (by label)
+      const existingLabels = new Set(tagsData.tags.map(t => t.label));
+      if (existingLabels.has(trimmedInput)) {
         setError("標籤已存在於其他組");
         setNewEquivalenceInput("");
         return;
@@ -356,7 +370,7 @@ export const TagManagerView: React.FC<TagManagerViewProps> = ({
       setError(null);
 
       // add to tagGroup
-      const updatedTagGroup = [...group.tagGroup, trimmedInput];
+      const updatedTagGroup = [...group.tagGroup, newTag];
       const updatedGroup: TagEquivalenceGroup = {
         idendifyTag: group.idendifyTag,
         tagGroup: updatedTagGroup,
@@ -364,7 +378,7 @@ export const TagManagerView: React.FC<TagManagerViewProps> = ({
 
       // update the data
       const updatedGroups = tagsData.equivalenceGroups.map((g) =>
-        g.idendifyTag === idendifyTag ? updatedGroup : g
+        tagsEqual(g.idendifyTag, idendifyTagObj) ? updatedGroup : g
       );
       const updatedData = updateEquivalenceGroups(tagsData, updatedGroups);
 
@@ -404,16 +418,20 @@ export const TagManagerView: React.FC<TagManagerViewProps> = ({
       if (!tagsData || !draggedTag || draggedTag.groupId !== idendifyTag)
         return;
 
+      const idendifyTagObj = stringToTag(idendifyTag);
+      const draggedTagObj = stringToTag(draggedTag.tag);
+      const targetTagObj = stringToTag(targetTag);
+      
       const group = tagsData.equivalenceGroups.find(
-        (g) => g.idendifyTag === idendifyTag
+        (g) => tagsEqual(g.idendifyTag, idendifyTagObj)
       );
       if (!group) return;
 
       // save the previous idendifyTag
       const oldIdendifyTag = idendifyTag;
 
-      const sourceIndex = group.tagGroup.indexOf(draggedTag.tag);
-      const targetIndex = group.tagGroup.indexOf(targetTag);
+      const sourceIndex = group.tagGroup.findIndex(t => tagsEqual(t, draggedTagObj));
+      const targetIndex = group.tagGroup.findIndex(t => tagsEqual(t, targetTagObj));
 
       if (
         sourceIndex === -1 ||
@@ -443,7 +461,7 @@ export const TagManagerView: React.FC<TagManagerViewProps> = ({
 
       // update the data
       const updatedGroups = tagsData.equivalenceGroups.map((g) =>
-        g.idendifyTag === idendifyTag ? updatedGroup : g
+        tagsEqual(g.idendifyTag, idendifyTagObj) ? updatedGroup : g
       );
       const updatedData = updateEquivalenceGroups(tagsData, updatedGroups);
 
@@ -451,11 +469,11 @@ export const TagManagerView: React.FC<TagManagerViewProps> = ({
 
       if (success) {
         // if idendifyTag changed, sync-update every folder
-        if (oldIdendifyTag !== newIdendifyTag && syncTagToAllFolders) {
+        if (!tagsEqual(stringToTag(oldIdendifyTag), newIdendifyTag) && syncTagToAllFolders) {
           try {
             await syncTagToAllFolders(
               oldIdendifyTag,
-              newIdendifyTag,
+              newIdendifyTag.label,
               newTagGroup
             );
           } catch (e) {
@@ -506,36 +524,40 @@ export const TagManagerView: React.FC<TagManagerViewProps> = ({
         }
 
         if (result === "all" || result === "local") {
+          if (result === "all") {
+            // remove the tag from every folder
+            if (removeTagFromAllFolders) {
+              setIsLoading(true);
+              try {
+                await removeTagFromAllFolders(representative);
+              } catch (e) {
+                console.error("Failed to remove tag from all folders", e);
+                setError("從資料夾中移除標籤時發生錯誤");
+              } finally {
+                setIsLoading(false);
+              }
+            }
+          }
+
           // remove from the equivalence group
           const updatedGroups = tagsData.equivalenceGroups.filter(
-            (g) => g.idendifyTag !== representative
+            (g) => !tagsEqual(g.idendifyTag, stringToTag(representative))
           );
           const updatedData = updateEquivalenceGroups(tagsData, updatedGroups);
 
           const success = await saveTags(updatedData);
           if (success) {
+            // reload the tag list to keep the data in sync
+            setIsLoading(true);
+            await loadTags();
+            setIsLoading(false);
+            
             if (onTagsUpdated) {
               const representativeTags = getRepresentativeTags(updatedData);
               onTagsUpdated(representativeTags);
             }
           } else {
             setError("刪除標籤失敗");
-          }
-
-          if (result === "all") {
-            // removed from every folder; need to reload the tag list
-            setIsLoading(true);
-            await loadTags();
-            setIsLoading(false);
-            // notify the parent once loading is done
-            if (onTagsUpdated && window.electron?.loadGlobalTags) {
-              try {
-                const updatedTags = await window.electron.loadGlobalTags();
-                onTagsUpdated(updatedTags);
-              } catch (e) {
-                console.error("Failed to load updated tags", e);
-              }
-            }
           }
         }
       } catch (e) {
@@ -545,7 +567,7 @@ export const TagManagerView: React.FC<TagManagerViewProps> = ({
         setDeletingTag(null);
       }
     },
-    [tagsData, saveTags, onDeleteTag, loadTags, onTagsUpdated]
+    [tagsData, saveTags, onDeleteTag, loadTags, onTagsUpdated, removeTagFromAllFolders]
   );
 
   /**
@@ -565,34 +587,37 @@ export const TagManagerView: React.FC<TagManagerViewProps> = ({
   );
 
   /**
-   * Get the list of canonical tags.
+   * Get the list of canonical tags (array of labels, for display).
    */
   const representativeTags = tagsData ? getRepresentativeTags(tagsData) : [];
 
   /**
    * Filter the tag list (fuzzy search).
+   * Returns an array of Tag objects.
    */
   const filteredTags = React.useMemo(() => {
     if (!tagsData || !searchQuery.trim()) {
-      return representativeTags.sort();
+      // return the Tag object of every canonical tag
+      return tagsData?.equivalenceGroups.map(g => g.idendifyTag) || [];
     }
 
-    // fuzzy-search for matching canonical tags
+    // fuzzy-search to find matching canonical tags (returns Tag[])
     const matched = findMatchingRepresentatives(
       searchQuery,
       tagsData.equivalenceGroups
     );
-    return matched.sort();
-  }, [tagsData, searchQuery, representativeTags]);
+    return matched.sort((a, b) => a.label.localeCompare(b.label));
+  }, [tagsData, searchQuery]);
 
   /**
    * Get the number of equivalent tags for a tag.
    */
   const getEquivalenceCount = useCallback(
-    (representative: string): number => {
+    (representative: string | Tag): number => {
       if (!tagsData) return 1;
+      const searchTag = typeof representative === 'string' ? stringToTag(representative) : representative;
       const group = tagsData.equivalenceGroups.find(
-        (g) => g.idendifyTag === representative
+        (g) => tagsEqual(g.idendifyTag, searchTag)
       );
       return group ? group.tagGroup.length : 1;
     },
@@ -786,9 +811,10 @@ export const TagManagerView: React.FC<TagManagerViewProps> = ({
               </div>
             ) : (
               <div className="grid grid-cols-1 gap-2">
-                {filteredTags.map((idendifyTag) => {
+                {filteredTags.map((idendifyTagObj) => {
+                  const idendifyTag = idendifyTagObj.label;
                   const group = tagsData?.equivalenceGroups.find(
-                    (g) => g.idendifyTag === idendifyTag
+                    (g) => tagsEqual(g.idendifyTag, idendifyTagObj)
                   );
                   if (!group) return null;
 
@@ -859,25 +885,26 @@ export const TagManagerView: React.FC<TagManagerViewProps> = ({
                       {isExpanded && (
                         <div className="border-t border-gray-700 bg-gray-850 p-2 space-y-1">
                           {group.tagGroup.map((tag, index) => {
-                            const isIdendifyTag = tag === idendifyTag;
+                            const isIdendifyTag = tagsEqual(tag, idendifyTagObj);
+                            const tagLabel = tag.label;
                             return (
                               <div
-                                key={tag}
+                                key={tagLabel}
                                 draggable={group.tagGroup.length > 1}
                                 onDragStart={() =>
-                                  handleDragStart(idendifyTag, tag)
+                                  handleDragStart(idendifyTag, tagLabel)
                                 }
-                                onDragOver={(e) => handleDragOver(e, tag)}
+                                onDragOver={(e) => handleDragOver(e, tagLabel)}
                                 onDrop={(e) => {
                                   e.preventDefault();
-                                  handleDrop(idendifyTag, tag);
+                                  handleDrop(idendifyTag, tagLabel);
                                 }}
                                 className={`flex items-center gap-2 px-2 py-1.5 rounded ${
                                   isIdendifyTag
                                     ? "bg-blue-900/30 border border-blue-700"
                                     : "bg-gray-700/50 hover:bg-gray-700"
                                 } ${
-                                  draggedTag?.tag === tag ? "opacity-50" : ""
+                                  draggedTag?.tag === tagLabel ? "opacity-50" : ""
                                 } transition-colors`}
                               >
                                 {group.tagGroup.length > 1 && (
@@ -893,14 +920,14 @@ export const TagManagerView: React.FC<TagManagerViewProps> = ({
                                       : "text-gray-300"
                                   }`}
                                 >
-                                  {tag}
+                                  {tagLabel}
                                 </span>
                                 <button
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     handleDeleteEquivalenceTag(
                                       idendifyTag,
-                                      tag
+                                      tagLabel
                                     );
                                   }}
                                   onMouseDown={(e) => {

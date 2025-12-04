@@ -50,19 +50,26 @@ export async function scanDirectoryPath(dirPath, parentId = '') {
 
 /**
  * Load folder tags.
- * Supports both the new format (FolderTags) and the legacy format for backward compatibility.
+ * Supports both the new format (FolderTags with Tag[]) and the legacy format for backward compatibility.
  */
 export async function loadFolderTagsByPath(dirPath) {
   try {
     const file = await fs.readFile(path.join(dirPath, TAG_FILE_NAME), 'utf-8');
     const data = JSON.parse(file);
     
-    // check whether this is the new format (FolderTags)
+    // check whether this is the new format (FolderTags with Tag[])
     if (data && typeof data === 'object' && Array.isArray(data.tags)) {
-      return { tags: data.tags };
+      // check whether this is an array of Tag objects (new format)
+      if (data.tags.length > 0 && typeof data.tags[0] === 'object' && 'label' in data.tags[0]) {
+        return { tags: data.tags };
+      }
+      // legacy format: string[], convert to Tag[]
+      return { 
+        tags: data.tags.map(label => ({ label: label }))
+      };
     }
     
-    // legacy format: collect tags from every file, merge-dedup, and use as the path's tags
+    // older legacy format: collect tags from every file, merge-dedup, and use as the path's tags
     if (data && typeof data === 'object') {
       const allTags = new Set();
       for (const tags of Object.values(data)) {
@@ -70,7 +77,11 @@ export async function loadFolderTagsByPath(dirPath) {
           tags.forEach((tag) => allTags.add(tag));
         }
       }
-      return { tags: Array.from(allTags).sort() };
+      return { 
+        tags: Array.from(allTags)
+          .map(label => ({ label: label }))
+          .sort((a, b) => a.label.localeCompare(b.label))
+      };
     }
     
     return { tags: [] };

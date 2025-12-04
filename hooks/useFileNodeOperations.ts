@@ -236,6 +236,56 @@ export const useFileNodeOperations = (
   );
 
   /**
+   * Delete a folder (to trash, or permanently).
+   * @param nodeId - ID of the folder node to delete
+   * @param permanent - whether to delete permanently (true = permanent, false = move to trash)
+   * @returns whether the deletion succeeded
+   */
+  const deleteFolder = useCallback(
+    async (nodeId: string, permanent: boolean = false): Promise<boolean> => {
+      const node = nodeMap.current.get(nodeId);
+      if (!node || node.kind !== 'directory' || !node.path) {
+        return false;
+      }
+
+      if (!window.electron?.moveFolderToTrash || !window.electron?.deleteFolderPermanently) {
+        alert('刪除資料夾功能僅在 Electron 環境中可用');
+        return false;
+      }
+
+      try {
+        let success = false;
+        if (permanent) {
+          success = await window.electron.deleteFolderPermanently(node.path);
+        } else {
+          success = await window.electron.moveFolderToTrash(node.path);
+        }
+
+        if (success) {
+          // check whether it's a root node
+          const isRootNode = rootNodes.some((n) => n.id === nodeId);
+          if (isRootNode) {
+            // remove from the root nodes
+            removeRootNode(nodeId);
+          } else {
+            // remove from the parent node
+            removeNodeFromParent(nodeId);
+          }
+          return true;
+        } else {
+          alert('刪除資料夾失敗');
+          return false;
+        }
+      } catch (error) {
+        console.error('刪除資料夾時發生錯誤:', error);
+        alert('刪除資料夾時發生錯誤');
+        return false;
+      }
+    },
+    [rootNodes, removeRootNode, removeNodeFromParent]
+  );
+
+  /**
    * Handle importing folders.
    * Opens the file picker, scans the chosen folders, and adds them as root nodes.
    * Supports importing multiple folders at once.
@@ -473,6 +523,7 @@ export const useFileNodeOperations = (
     removeRootNode,
     removeNodeFromParent,
     deleteFile,
+    deleteFolder,
     handleImport,
     toggleSelectAll,
     clearAllPaths,

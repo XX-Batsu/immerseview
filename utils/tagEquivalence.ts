@@ -1,39 +1,104 @@
-import { TagEquivalenceGroup, GlobalTagsData } from '../types';
+import { Tag, TagEquivalenceGroup, GlobalTagsData } from '../types';
+
+/**
+ * Helper: convert a string into a Tag.
+ * @param label - tag label
+ * @returns Tag object
+ */
+export function stringToTag(label: string): Tag {
+  return { label: label.trim() };
+}
+
+/**
+ * Helper: convert a Tag to string (returns the label).
+ * @param tag - Tag object
+ * @returns label string
+ */
+export function tagToString(tag: Tag | string): string {
+  return typeof tag === 'string' ? tag : tag.label;
+}
+
+/**
+ * Helper: compare two Tags for equality (by label).
+ * @param tag1 - first tag
+ * @param tag2 - second tag
+ * @returns whether they are equal
+ */
+export function tagsEqual(tag1: Tag | string, tag2: Tag | string): boolean {
+  const label1 = typeof tag1 === 'string' ? tag1 : tag1.label;
+  const label2 = typeof tag2 === 'string' ? tag2 : tag2.label;
+  return label1 === label2;
+}
+
+/**
+ * Helper: check whether a Tag array contains a given Tag (compared by label).
+ * @param tagArray - Tag array
+ * @param tag - Tag to look for
+ * @returns whether it is present
+ */
+export function tagArrayIncludes(tagArray: Tag[], tag: Tag | string): boolean {
+  const searchLabel = typeof tag === 'string' ? tag : tag.label;
+  return tagArray.some(t => t.label === searchLabel);
+}
+
+/**
+ * Helper: check whether a Tag matches a search query (against label, hira, kata, romaji).
+ * @param tag - Tag to check
+ * @param query - search query
+ * @returns whether it matches
+ */
+export function tagMatchesQuery(tag: Tag, query: string): boolean {
+  if (!query.trim()) return true;
+  const queryLower = query.toLowerCase();
+  
+  const searchFields = [
+    tag.label,
+    tag.hira,
+    tag.kata,
+    tag.romaji,
+  ].filter((field): field is string => !!field);
+  
+  return searchFields.some(field => field.toLowerCase().includes(queryLower));
+}
 
 /**
  * Get a tag's primary display tag.
- * @param tag - tag to look up
+ * @param tag - tag to look up (string or Tag)
  * @param groups - equivalence-group list
- * @returns primary display tag; if not found, returns the original tag
+ * @returns primary display tag; if not found, returns the input converted to a Tag
  */
 export function getRepresentativeTag(
-  tag: string,
+  tag: string | Tag,
   groups: TagEquivalenceGroup[]
-): string {
+): Tag {
+  const searchTag = typeof tag === 'string' ? stringToTag(tag) : tag;
+  
   for (const group of groups) {
-    if (group.tagGroup.includes(tag)) {
+    if (tagArrayIncludes(group.tagGroup, searchTag)) {
       return group.idendifyTag;
     }
   }
-  return tag; // if no equivalence group is found, return the original tag
+  return searchTag; // if no equivalence group is found, return the original tag
 }
 
 /**
  * Get all equivalent tags for a tag (including itself).
- * @param tag - tag to look up
+ * @param tag - tag to look up (string or Tag)
  * @param groups - equivalence-group list
  * @returns array of all equivalent tags
  */
 export function getAllEquivalents(
-  tag: string,
+  tag: string | Tag,
   groups: TagEquivalenceGroup[]
-): string[] {
+): Tag[] {
+  const searchTag = typeof tag === 'string' ? stringToTag(tag) : tag;
+  
   for (const group of groups) {
-    if (group.tagGroup.includes(tag)) {
+    if (tagArrayIncludes(group.tagGroup, searchTag)) {
       return [...group.tagGroup];
     }
   }
-  return [tag]; // if no equivalence group is found, return an array containing just this tag
+  return [searchTag]; // if no equivalence group is found, return an array containing just this tag
 }
 
 /**
@@ -45,21 +110,20 @@ export function getAllEquivalents(
 export function findMatchingRepresentatives(
   query: string,
   groups: TagEquivalenceGroup[]
-): string[] {
+): Tag[] {
   const queryLower = query.toLowerCase();
-  const matchedRepresentatives = new Set<string>();
+  const matchedRepresentatives = new Map<string, Tag>();
 
   for (const group of groups) {
     // check whether any equivalent tag matches the query
-    const hasMatch = group.tagGroup.some(
-      (tag) => tag.toLowerCase().includes(queryLower)
-    );
+    const hasMatch = group.tagGroup.some(tag => tagMatchesQuery(tag, query));
     if (hasMatch) {
-      matchedRepresentatives.add(group.idendifyTag);
+      // dedupe by label
+      matchedRepresentatives.set(group.idendifyTag.label, group.idendifyTag);
     }
   }
 
-  return Array.from(matchedRepresentatives);
+  return Array.from(matchedRepresentatives.values());
 }
 
 /**
@@ -69,17 +133,19 @@ export function findMatchingRepresentatives(
  * @returns expanded tag list
  */
 export function expandTagsWithEquivalents(
-  tags: string[],
+  tags: Tag[],
   groups: TagEquivalenceGroup[]
-): string[] {
-  const expanded = new Set<string>();
+): Tag[] {
+  const expanded = new Map<string, Tag>();
 
   for (const tag of tags) {
     const equivalents = getAllEquivalents(tag, groups);
-    equivalents.forEach((eq) => expanded.add(eq));
+    equivalents.forEach((eq) => {
+      expanded.set(eq.label, eq);
+    });
   }
 
-  return Array.from(expanded);
+  return Array.from(expanded.values());
 }
 
 /**
@@ -90,18 +156,18 @@ export function expandTagsWithEquivalents(
 export function validateEquivalenceGroup(
   group: TagEquivalenceGroup
 ): boolean {
-  if (!group.idendifyTag || !Array.isArray(group.tagGroup)) {
+  if (!group.idendifyTag || !group.idendifyTag.label || !Array.isArray(group.tagGroup)) {
     return false;
   }
   if (group.tagGroup.length === 0) {
     return false;
   }
   // the primary display tag must be in the equivalent-tag list
-  if (!group.tagGroup.includes(group.idendifyTag)) {
+  if (!tagArrayIncludes(group.tagGroup, group.idendifyTag)) {
     return false;
   }
-  // every tag must be non-empty
-  if (group.tagGroup.some((tag) => !tag || tag.trim() === '')) {
+  // every tag must have a non-empty label
+  if (group.tagGroup.some((tag) => !tag || !tag.label || tag.label.trim() === '')) {
     return false;
   }
   return true;
@@ -117,8 +183,8 @@ export function validateEquivalenceGroup(
  * @returns the parsed equivalence group, or null if parsing failed
  */
 export function parseEquivalenceInput(input: string): {
-  idendifyTag: string;
-  tagGroup: string[];
+  idendifyTag: Tag;
+  tagGroup: Tag[];
 } | null {
   const trimmed = input.trim();
   if (!trimmed) {
@@ -139,12 +205,12 @@ export function parseEquivalenceInput(input: string): {
   }
 
   // split tags (supports = and ,)
-  const tags = cleanInput
+  const tagLabels = cleanInput
     .split(/[=,]/)
     .map((tag) => tag.trim())
     .filter((tag) => tag.length > 0);
 
-  if (tags.length === 0) {
+  if (tagLabels.length === 0) {
     return null;
   }
 
@@ -154,16 +220,16 @@ export function parseEquivalenceInput(input: string): {
   }
 
   // ensure idendifyTagIndex is valid
-  if (idendifyTagIndex < 0 || idendifyTagIndex >= tags.length) {
+  if (idendifyTagIndex < 0 || idendifyTagIndex >= tagLabels.length) {
     idendifyTagIndex = 0;
   }
 
-  const idendifyTag = tags[idendifyTagIndex];
-  const tagGroup = Array.from(new Set(tags)); // dedupe
+  const idendifyTagLabel = tagLabels[idendifyTagIndex];
+  const uniqueLabels = Array.from(new Set(tagLabels)); // dedupe
 
   return {
-    idendifyTag,
-    tagGroup,
+    idendifyTag: stringToTag(idendifyTagLabel),
+    tagGroup: uniqueLabels.map(label => stringToTag(label)),
   };
 }
 
@@ -174,19 +240,23 @@ export function parseEquivalenceInput(input: string): {
  */
 export function migrateToNewFormat(oldTags: string[]): GlobalTagsData {
   // each tag forms its own group, acting as its own primary display tag
-  const equivalenceGroups: TagEquivalenceGroup[] = oldTags.map((tag) => ({
-    idendifyTag: tag,
-    tagGroup: [tag],
-  }));
+  const equivalenceGroups: TagEquivalenceGroup[] = oldTags.map((tagLabel) => {
+    const tag = stringToTag(tagLabel);
+    return {
+      idendifyTag: tag,
+      tagGroup: [tag],
+    };
+  });
 
-  const tagToGroupMap: Record<string, string> = {};
-  oldTags.forEach((tag) => {
-    tagToGroupMap[tag] = tag;
+  const tagToGroupMap: Record<string, Tag> = {};
+  oldTags.forEach((tagLabel) => {
+    const tag = stringToTag(tagLabel);
+    tagToGroupMap[tagLabel] = tag;
   });
 
   return {
     version: 2,
-    tags: [...oldTags],
+    tags: oldTags.map(label => stringToTag(label)),
     equivalenceGroups,
     tagToGroupMap,
   };
@@ -195,24 +265,24 @@ export function migrateToNewFormat(oldTags: string[]): GlobalTagsData {
 /**
  * Extract the list of primary display tags from the new format (for backward compatibility).
  * @param data - data in the new format
- * @returns primary-display-tag list
+ * @returns primary-display-tag list (array of labels)
  */
 export function getRepresentativeTags(data: GlobalTagsData): string[] {
-  return data.equivalenceGroups.map((group) => group.idendifyTag);
+  return data.equivalenceGroups.map((group) => group.idendifyTag.label);
 }
 
 /**
  * Build a tag -> primary-display-tag map.
  * @param groups - equivalence-group list
- * @returns map object
+ * @returns map object (keyed by label)
  */
 export function buildTagToGroupMap(
   groups: TagEquivalenceGroup[]
-): Record<string, string> {
-  const map: Record<string, string> = {};
+): Record<string, Tag> {
+  const map: Record<string, Tag> = {};
   for (const group of groups) {
     for (const tag of group.tagGroup) {
-      map[tag] = group.idendifyTag;
+      map[tag.label] = group.idendifyTag;
     }
   }
   return map;
@@ -229,9 +299,11 @@ export function updateEquivalenceGroups(
   updatedGroups: TagEquivalenceGroup[]
 ): GlobalTagsData {
   // collect every tag (flattened)
-  const allTags = new Set<string>();
+  const allTags = new Map<string, Tag>();
   updatedGroups.forEach((group) => {
-    group.tagGroup.forEach((tag) => allTags.add(tag));
+    group.tagGroup.forEach((tag) => {
+      allTags.set(tag.label, tag);
+    });
   });
 
   // build the map
@@ -239,9 +311,8 @@ export function updateEquivalenceGroups(
 
   return {
     version: 2,
-    tags: Array.from(allTags).sort(),
+    tags: Array.from(allTags.values()).sort((a, b) => a.label.localeCompare(b.label)),
     equivalenceGroups: updatedGroups,
     tagToGroupMap,
   };
 }
-
