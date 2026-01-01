@@ -69,6 +69,10 @@ export interface SlideShowState {
   currentIndex: number;
   zoom: number;
   playlist: FileNode[]; // The actual sequence to play
+  /** Index of the highlighted file in its original folder (1-based), used for progress-bar calculation. */
+  highlightedFileOriginalIndex?: number;
+  /** Total file count in the original folder of the highlighted file, used for progress-bar calculation. */
+  highlightedFileOriginalFolderTotal?: number;
 }
 
 export interface ElectronBridge {

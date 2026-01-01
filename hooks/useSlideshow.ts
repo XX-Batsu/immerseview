@@ -86,6 +86,8 @@ export const useSlideshow = (
     let startIndex = 0;
     let reorderedPlaylist = playlist;
     let reorderedBoundaries = folderBoundaries;
+    let highlightedFileOriginalIndex: number | undefined = undefined;
+    let highlightedFileOriginalFolderTotal: number | undefined = undefined;
 
     if (config.playMode === 'sequential') {
       // sequential mode: start from the current single-selected (highlighted) file; if none, start from the current preview file
@@ -114,6 +116,19 @@ export const useSlideshow = (
               currentFolderId = file.parentId;
             }
           }
+          
+          // compute and record the highlighted file's position in its original folder
+          if (startNode.parentId) {
+            const originalFolder = nodeMap.current.get(startNode.parentId);
+            if (originalFolder && originalFolder.kind === 'directory' && originalFolder.children) {
+              const folderFiles = originalFolder.children.filter(c => c.kind === 'file');
+              const originalIndex = folderFiles.findIndex(f => f.id === startNode.id);
+              if (originalIndex !== -1) {
+                highlightedFileOriginalIndex = originalIndex + 1; // 1-based
+                highlightedFileOriginalFolderTotal = folderFiles.length;
+              }
+            }
+          }
         }
       } else if (previewNode) {
         // if no single-selected file, use the current preview file
@@ -134,6 +149,19 @@ export const useSlideshow = (
                 reorderedBoundaries.push(i);
               }
               currentFolderId = file.parentId;
+            }
+          }
+          
+          // compute and record the highlighted file's position in its original folder
+          if (previewNode.parentId) {
+            const originalFolder = nodeMap.current.get(previewNode.parentId);
+            if (originalFolder && originalFolder.kind === 'directory' && originalFolder.children) {
+              const folderFiles = originalFolder.children.filter(c => c.kind === 'file');
+              const originalIndex = folderFiles.findIndex(f => f.id === previewNode.id);
+              if (originalIndex !== -1) {
+                highlightedFileOriginalIndex = originalIndex + 1; // 1-based
+                highlightedFileOriginalFolderTotal = folderFiles.length;
+              }
             }
           }
         }
@@ -236,6 +264,19 @@ export const useSlideshow = (
           
           // start playback from the first file (index 0)
           startIndex = 0;
+          
+          // if the highlighted file is inside the folder, compute and record its position in the original folder
+          if (highlightedFileInFolder && highlightedFileInFolder.parentId) {
+            const originalFolder = nodeMap.current.get(highlightedFileInFolder.parentId);
+            if (originalFolder && originalFolder.kind === 'directory' && originalFolder.children) {
+              const folderFiles = originalFolder.children.filter(c => c.kind === 'file');
+              const originalIndex = folderFiles.findIndex(f => f.id === highlightedFileInFolder.id);
+              if (originalIndex !== -1) {
+                highlightedFileOriginalIndex = originalIndex + 1; // 1-based
+                highlightedFileOriginalFolderTotal = folderFiles.length;
+              }
+            }
+          }
         } else {
           // this folder has no files in the list; fall back to the default logic
           startIndex = 0;
@@ -272,6 +313,19 @@ export const useSlideshow = (
           
           // start playback from the highlighted file (index 0)
           startIndex = 0;
+          
+          // compute and record the highlighted file's position in its original folder
+          if (highlightedFile.parentId) {
+            const originalFolder = nodeMap.current.get(highlightedFile.parentId);
+            if (originalFolder && originalFolder.kind === 'directory' && originalFolder.children) {
+              const folderFiles = originalFolder.children.filter(c => c.kind === 'file');
+              const originalIndex = folderFiles.findIndex(f => f.id === highlightedFile.id);
+              if (originalIndex !== -1) {
+                highlightedFileOriginalIndex = originalIndex + 1; // 1-based
+                highlightedFileOriginalFolderTotal = folderFiles.length;
+              }
+            }
+          }
         } else {
           // the highlighted file is not in the list; fall back to the default logic
           startIndex = 0;
@@ -306,6 +360,8 @@ export const useSlideshow = (
       currentIndex: startIndex,
       zoom: 1,
       playlist: reorderedPlaylist,
+      highlightedFileOriginalIndex,
+      highlightedFileOriginalFolderTotal,
     });
 
     // async operations: enter fullscreen and load the file
@@ -533,7 +589,21 @@ export const useSlideshow = (
         setFolderStartIndex(folderBoundaries[newFolderIdx] || 0);
 
         loadFile(prev.playlist[nextIndex]);
-        return { ...prev, currentIndex: nextIndex, zoom: 1 };
+        
+        // if it leaves the first position, clear the highlighted-file info
+        const shouldClearHighlightInfo = nextIndex !== 0 && 
+          (prev.highlightedFileOriginalIndex !== undefined || 
+           prev.highlightedFileOriginalFolderTotal !== undefined);
+        
+        return { 
+          ...prev, 
+          currentIndex: nextIndex, 
+          zoom: 1,
+          ...(shouldClearHighlightInfo ? {
+            highlightedFileOriginalIndex: undefined,
+            highlightedFileOriginalFolderTotal: undefined,
+          } : {})
+        };
       });
     },
     [

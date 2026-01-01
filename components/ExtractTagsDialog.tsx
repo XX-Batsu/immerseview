@@ -236,191 +236,245 @@ export function ExtractTagsDialog({
           throw new Error("無法載入標籤數據");
         }
 
-        for (const tag of tagsToApply) {
-          // handle the special Japanese-character-card conversion
-          let finalTag = tag;
-          const pendingTagItem = pendingTagsData.find(
-            (item) =>
-              item.tag.label === tag.label ||
-              (item.tag.hira && item.tag.hira === tag.hira) ||
-              (item.tag.kata && item.tag.kata === tag.kata)
-          );
+        // track the processing result
+        const processedTags: string[] = [];
+        const failedTags: Array<{ tag: Tag; error: string }> = [];
+        // collect every tag to add to the folder (canonical tags)
+        const tagsToAddToFolder: Tag[] = [];
 
-          if (pendingTagItem?.sourceKeywordData?.language === "JA") {
-            // if the source is a Japanese KeywordChip, use the original displayed text as the label
-            // and convert to hira, kata, romaji
-            const originalText = pendingTagItem.sourceKeywordData.original;
-            try {
-              finalTag = {
-                label: originalText,
-                hira: toHiragana(originalText),
-                kata: toKatakana(originalText),
-                romaji: toRomaji(originalText),
-              };
-            } catch (e) {
-              // conversion failed; use the original tag
-              finalTag = tag;
+        for (let i = 0; i < tagsToApply.length; i++) {
+          const tag = tagsToApply[i];
+          try {
+            // handle the special Japanese-character-card conversion
+            let finalTag = tag;
+            // use index-based matching so every tag maps to the right pendingTagItem
+            const pendingTagItem = pendingTagsData[i];
+
+            // if no matching pendingTagItem is found, skip this tag
+            if (!pendingTagItem) {
+              console.warn(
+                `找不到索引 ${i} 對應的 pendingTagItem，跳過標籤:`,
+                tag
+              );
+              failedTags.push({ tag, error: "找不到對應的 pendingTagItem" });
+              continue;
             }
-          }
 
-          // if there's an equivalence group, create or update it
-          if (pendingTagItem?.equivalenceGroup) {
-            const equivalenceGroup = pendingTagItem.equivalenceGroup;
-
-            // keep only the real equivalent tags (exclude the primary)
-            // tagGroup may contain the primary tag; exclude it so we only keep the equivalents
-            // use tagsEqual for comparison to ensure accuracy
-            // note: we filter on pendingTagItem.tag because equivalenceGroup.idendifyTag may differ from finalTag
-            const originalMainTag = pendingTagItem.tag;
-            const equivalenceTagsOnly = equivalenceGroup.tagGroup.filter(
-              (t) => !tagsEqual(t, originalMainTag)
-            );
-
-            // build the updated equivalence group: primary tag + equivalents
-            // ensure tagGroup contains the primary tag and all equivalents
-            const updatedEquivalenceGroup: TagEquivalenceGroup = {
-              idendifyTag: finalTag,
-              tagGroup: [finalTag, ...equivalenceTagsOnly],
-            };
-
-            // check whether an equivalence group containing finalTag already exists
-            // note: we only check finalTag (the primary tag), not the equivalent tags, because the user may have added new equivalents
-            let existingGroupIndex = -1;
-            for (let i = 0; i < currentTagsData.equivalenceGroups.length; i++) {
-              const group = currentTagsData.equivalenceGroups[i];
-              // only check whether finalTag already exists in this group
-              if (tagArrayIncludes(group.tagGroup, finalTag)) {
-                existingGroupIndex = i;
-                break;
+            if (pendingTagItem.sourceKeywordData?.language === "JA") {
+              // if the source is a Japanese KeywordChip, use the original displayed text as the label
+              // and convert to hira, kata, romaji
+              const originalText = pendingTagItem.sourceKeywordData.original;
+              try {
+                finalTag = {
+                  label: originalText,
+                  hira: toHiragana(originalText),
+                  kata: toKatakana(originalText),
+                  romaji: toRomaji(originalText),
+                };
+              } catch (e) {
+                // conversion failed; use the original tag
+                finalTag = tag;
               }
             }
 
-            let updatedGroups: TagEquivalenceGroup[];
-            if (existingGroupIndex >= 0) {
-              // merge equivalence groups: add the user's edited equivalents to the existing group
-              const existingGroup =
-                currentTagsData.equivalenceGroups[existingGroupIndex];
-              const mergedTagGroup = [...existingGroup.tagGroup];
+            // if there's an equivalence group, create or update it
+            if (pendingTagItem.equivalenceGroup) {
+              const equivalenceGroup = pendingTagItem.equivalenceGroup;
 
-              // add only the equivalent tags (excluding the primary tag finalTag)
-              // because the primary tag is already in mergedTagGroup
-              for (const newTag of equivalenceTagsOnly) {
-                const exists = tagArrayIncludes(mergedTagGroup, newTag);
-                if (!exists) {
-                  // tag doesn't exist; add it directly
-                  mergedTagGroup.push(newTag);
+              // keep only the real equivalent tags (exclude the primary)
+              // tagGroup may contain the primary tag; exclude it so we only keep the equivalents
+              // use tagsEqual for comparison to ensure accuracy
+              // note: we filter on pendingTagItem.tag because equivalenceGroup.idendifyTag may differ from finalTag
+              const originalMainTag = pendingTagItem.tag;
+              const equivalenceTagsOnly = equivalenceGroup.tagGroup.filter(
+                (t) => !tagsEqual(t, originalMainTag)
+              );
+
+              // build the updated equivalence group: primary tag + equivalents
+              // ensure tagGroup contains the primary tag and all equivalents
+              const updatedEquivalenceGroup: TagEquivalenceGroup = {
+                idendifyTag: finalTag,
+                tagGroup: [finalTag, ...equivalenceTagsOnly],
+              };
+
+              // check whether an equivalence group containing finalTag already exists
+              // note: we only check finalTag (the primary tag), not the equivalent tags, because the user may have added new equivalents
+              let existingGroupIndex = -1;
+              for (
+                let j = 0;
+                j < currentTagsData.equivalenceGroups.length;
+                j++
+              ) {
+                const group = currentTagsData.equivalenceGroups[j];
+                // only check whether finalTag already exists in this group
+                if (tagArrayIncludes(group.tagGroup, finalTag)) {
+                  existingGroupIndex = j;
+                  break;
+                }
+              }
+
+              let updatedGroups: TagEquivalenceGroup[];
+              if (existingGroupIndex >= 0) {
+                // merge equivalence groups: add the user's edited equivalents to the existing group
+                const existingGroup =
+                  currentTagsData.equivalenceGroups[existingGroupIndex];
+                const mergedTagGroup = [...existingGroup.tagGroup];
+
+                // add only the equivalent tags (excluding the primary tag finalTag)
+                // because the primary tag is already in mergedTagGroup
+                for (const newTag of equivalenceTagsOnly) {
+                  const exists = tagArrayIncludes(mergedTagGroup, newTag);
+                  if (!exists) {
+                    // tag doesn't exist; add it directly
+                    mergedTagGroup.push(newTag);
+                  } else {
+                    // if it already exists, merge attributes (keep existing, add new)
+                    const existingIndex = mergedTagGroup.findIndex(
+                      (t) => t.label === newTag.label
+                    );
+                    if (existingIndex >= 0) {
+                      const existingTag = mergedTagGroup[existingIndex];
+                      // merge attributes: prefer the new tag's (user-edited) values, but keep attributes already set on the existing tag
+                      mergedTagGroup[existingIndex] = {
+                        ...existingTag,
+                        ...newTag,
+                        label: existingTag.label, // label must stay consistent
+                      };
+                    }
+                  }
+                }
+
+                // ensure finalTag is in mergedTagGroup (add it if missing)
+                if (!tagArrayIncludes(mergedTagGroup, finalTag)) {
+                  mergedTagGroup.unshift(finalTag); // add to the front
                 } else {
-                  // if it already exists, merge attributes (keep existing, add new)
-                  const existingIndex = mergedTagGroup.findIndex(
-                    (t) => t.label === newTag.label
+                  // if it already exists, update it to finalTag (which includes all attributes)
+                  const finalTagIndex = mergedTagGroup.findIndex(
+                    (t) => t.label === finalTag.label
                   );
-                  if (existingIndex >= 0) {
-                    const existingTag = mergedTagGroup[existingIndex];
-                    // merge attributes: prefer the new tag's (user-edited) values, but keep attributes already set on the existing tag
-                    mergedTagGroup[existingIndex] = {
-                      ...existingTag,
-                      ...newTag,
-                      label: existingTag.label, // label must stay consistent
-                    };
+                  if (finalTagIndex >= 0) {
+                    mergedTagGroup[finalTagIndex] = finalTag;
+                  }
+                }
+
+                // update the existing group, using finalTag as the primary tag
+                // keep every other existing group
+                updatedGroups = currentTagsData.equivalenceGroups.map((g, i) =>
+                  i === existingGroupIndex
+                    ? {
+                        idendifyTag: finalTag,
+                        tagGroup: mergedTagGroup,
+                      }
+                    : g
+                );
+              } else {
+                // no existing group; insert the user's edited equivalence group directly
+                // keep every existing group and add the new equivalence group
+                // this ensures every equivalent tag the user edited in PendingTagCard gets saved
+                updatedGroups = [
+                  ...currentTagsData.equivalenceGroups,
+                  updatedEquivalenceGroup,
+                ];
+              }
+
+              // use updateEquivalenceGroups to update the data structure correctly
+              // updateEquivalenceGroups collects tags from every equivalence group and updates both tags and tagToGroupMap
+              currentTagsData = updateEquivalenceGroups(
+                currentTagsData,
+                updatedGroups
+              );
+
+              // save the updated tag data
+              if (window.electron?.saveGlobalTagsData) {
+                await window.electron.saveGlobalTagsData(currentTagsData);
+                // reload the latest tag data to pick up the correct canonical tag
+                if (window.electron?.loadGlobalTagsData) {
+                  const latestData = await window.electron.loadGlobalTagsData();
+                  if (latestData) {
+                    currentTagsData = latestData;
+                  }
+                }
+                // notify the parent that tag data has been updated
+                if (onTagsDataUpdated) {
+                  await onTagsDataUpdated();
+                }
+              }
+
+              // get the canonical tag (idendifyTag) for adding to the folder
+              const representativeTag = getRepresentativeTag(
+                finalTag,
+                currentTagsData.equivalenceGroups
+              );
+              // collect tags and add them in a batch later
+              tagsToAddToFolder.push(representativeTag);
+            } else {
+              // no equivalence group; check whether the tag already exists in global
+              const existingLabels = new Set(
+                currentTagsData.tags.map((t) => t.label.toLowerCase())
+              );
+
+              // check for conflicts with existing tags (using the conflict-detection function)
+              const conflict = checkTagConflict(finalTag, currentTagsData);
+              const existsInGlobal =
+                existingLabels.has(finalTag.label.toLowerCase()) ||
+                conflict !== null;
+
+              if (!existsInGlobal) {
+                // doesn't exist; add to global
+                await onUpdateGlobalTags(finalTag);
+                // reload the latest tag data to pick up the correct canonical tag
+                if (window.electron?.loadGlobalTagsData) {
+                  const latestData = await window.electron.loadGlobalTagsData();
+                  if (latestData) {
+                    currentTagsData = latestData;
                   }
                 }
               }
 
-              // ensure finalTag is in mergedTagGroup (add it if missing)
-              if (!tagArrayIncludes(mergedTagGroup, finalTag)) {
-                mergedTagGroup.unshift(finalTag); // add to the front
-              } else {
-                // if it already exists, update it to finalTag (which includes all attributes)
-                const finalTagIndex = mergedTagGroup.findIndex(
-                  (t) => t.label === finalTag.label
-                );
-                if (finalTagIndex >= 0) {
-                  mergedTagGroup[finalTagIndex] = finalTag;
-                }
-              }
-
-              // update the existing group, using finalTag as the primary tag
-              // keep every other existing group
-              updatedGroups = currentTagsData.equivalenceGroups.map((g, i) =>
-                i === existingGroupIndex
-                  ? {
-                      idendifyTag: finalTag,
-                      tagGroup: mergedTagGroup,
-                    }
-                  : g
+              // get the canonical tag (it may already exist in the equivalence group)
+              const representativeTag = getRepresentativeTag(
+                finalTag,
+                currentTagsData.equivalenceGroups
               );
-            } else {
-              // no existing group; insert the user's edited equivalence group directly
-              // keep every existing group and add the new equivalence group
-              // this ensures every equivalent tag the user edited in PendingTagCard gets saved
-              updatedGroups = [
-                ...currentTagsData.equivalenceGroups,
-                updatedEquivalenceGroup,
-              ];
+              // collect tags and add them in a batch later
+              tagsToAddToFolder.push(representativeTag);
             }
 
-            // use updateEquivalenceGroups to update the data structure correctly
-            // updateEquivalenceGroups collects tags from every equivalence group and updates both tags and tagToGroupMap
-            currentTagsData = updateEquivalenceGroups(
-              currentTagsData,
-              updatedGroups
+            // record successfully processed tags
+            processedTags.push(finalTag.label);
+            console.log(
+              `成功套用標籤 ${i + 1}/${tagsToApply.length}: ${finalTag.label}`
             );
-
-            // save the updated tag data
-            if (window.electron?.saveGlobalTagsData) {
-              await window.electron.saveGlobalTagsData(currentTagsData);
-              // reload the latest tag data to pick up the correct canonical tag
-              if (window.electron?.loadGlobalTagsData) {
-                const latestData = await window.electron.loadGlobalTagsData();
-                if (latestData) {
-                  currentTagsData = latestData;
-                }
-              }
-              // notify the parent that tag data has been updated
-              if (onTagsDataUpdated) {
-                await onTagsDataUpdated();
-              }
-            }
-
-            // get the canonical tag (idendifyTag) for adding to the folder
-            const representativeTag = getRepresentativeTag(
-              finalTag,
-              currentTagsData.equivalenceGroups
+          } catch (err: any) {
+            // if processing a single tag fails, log the error and continue with the rest
+            const errorMsg = err.message || "未知錯誤";
+            console.error(
+              `套用標籤 ${i + 1}/${tagsToApply.length} 失敗:`,
+              tag.label,
+              errorMsg
             );
-            // add to the folder (using the canonical tag)
-            await onAddTagToFolder(nodeId, representativeTag);
-          } else {
-            // no equivalence group; check whether the tag already exists in global
-            const existingLabels = new Set(
-              currentTagsData.tags.map((t) => t.label.toLowerCase())
-            );
-
-            // check for conflicts with existing tags (using the conflict-detection function)
-            const conflict = checkTagConflict(finalTag, currentTagsData);
-            const existsInGlobal =
-              existingLabels.has(finalTag.label.toLowerCase()) ||
-              conflict !== null;
-
-            if (!existsInGlobal) {
-              // doesn't exist; add to global
-              await onUpdateGlobalTags(finalTag);
-              // reload the latest tag data to pick up the correct canonical tag
-              if (window.electron?.loadGlobalTagsData) {
-                const latestData = await window.electron.loadGlobalTagsData();
-                if (latestData) {
-                  currentTagsData = latestData;
-                }
-              }
-            }
-
-            // get the canonical tag (it may already exist in the equivalence group)
-            const representativeTag = getRepresentativeTag(
-              finalTag,
-              currentTagsData.equivalenceGroups
-            );
-            // add to the folder (using the canonical tag)
-            await onAddTagToFolder(nodeId, representativeTag);
+            failedTags.push({ tag, error: errorMsg });
           }
+        }
+
+        // batch-add all tags to the folder (avoids race conditions)
+        // first, load the latest folder tags
+        if (tagsToAddToFolder.length > 0) {
+          // add tags one at a time, always based on the latest state
+          // since we fixed addTagToFolder to use functional updates, this should now work correctly
+          for (const tagToAdd of tagsToAddToFolder) {
+            await onAddTagToFolder(nodeId, tagToAdd);
+          }
+        }
+
+        // show the result
+        if (failedTags.length > 0) {
+          console.warn(`有 ${failedTags.length} 個標籤套用失敗:`, failedTags);
+          setError(
+            `成功套用 ${processedTags.length} 個標籤，${failedTags.length} 個標籤失敗。詳情請查看控制台。`
+          );
+        } else {
+          console.log(`成功套用所有 ${processedTags.length} 個標籤`);
         }
 
         // applied successfully; clear pending tags and close the dialog

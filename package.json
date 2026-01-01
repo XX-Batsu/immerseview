@@ -1,6 +1,6 @@
 {
   "name": "immerseview",
-  "version": "0.0.0",
+  "version": "0.0.2",
   "description": "Image browsing and slideshow desktop app with hierarchical folder scan, tagging, and polyglot keyword extraction.",
   "license": "MIT",
   "author": "XX-Batsu <134080143+XX-Batsu@users.noreply.github.com>",
@@ -73,12 +73,6 @@
     },
     "win": {
       "target": [
-        {
-          "target": "nsis",
-          "arch": [
-            "x64"
-          ]
-        },
         {
           "target": "portable",
           "arch": [

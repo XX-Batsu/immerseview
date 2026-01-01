@@ -766,6 +766,34 @@ export default function App() {
       return { progress: 0, countdown: null };
     }
 
+    // if the currently playing file is the highlighted file (index 0) and original-position info exists, use the original position for progress
+    if (
+      slideshow.currentIndex === 0 &&
+      slideshow.highlightedFileOriginalIndex !== undefined &&
+      slideshow.highlightedFileOriginalFolderTotal !== undefined
+    ) {
+      const progress =
+        slideshow.highlightedFileOriginalFolderTotal > 0
+          ? slideshow.highlightedFileOriginalIndex / slideshow.highlightedFileOriginalFolderTotal
+          : 0;
+
+      // check whether this is the final folder; if so, compute the countdown
+      const folderBoundaries = folderBoundariesRef.current;
+      const isLastFolder = currentFolderIndex === folderBoundaries.length - 1;
+      let countdown: number | null = null;
+      if (isLastFolder) {
+        const remaining =
+          slideshow.highlightedFileOriginalFolderTotal - slideshow.highlightedFileOriginalIndex;
+        // only show countdown when 6 or fewer images remain
+        if (remaining <= 6 && remaining > 0) {
+          countdown = remaining;
+        }
+      }
+
+      return { progress, countdown };
+    }
+
+    // otherwise use the existing logic
     const folderBoundaries = folderBoundariesRef.current;
     const currentFolderStart = folderStartIndex;
     const currentFolderEnd =

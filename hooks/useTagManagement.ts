@@ -154,11 +154,9 @@ export const useTagManagement = (
       // if Electron is available, use the full tag-data structure
       if (window.electron?.loadGlobalTagsData && window.electron?.saveGlobalTagsData) {
         try {
-          // load the existing tag data
-          let currentData = tagsData;
-          if (!currentData) {
-            currentData = await window.electron.loadGlobalTagsData();
-          }
+          // always reload the latest tag data from the filesystem to avoid using stale component state
+          // this ensures rapid consecutive calls always see the latest data
+          let currentData = await window.electron.loadGlobalTagsData();
           
           // if no data exists, create an empty data structure
           if (!currentData) {
@@ -559,17 +557,75 @@ export const useTagManagement = (
         tagToAdd = getRepresentativeTag(searchTag, currentTagsData.equivalenceGroups);
       }
 
-      // ensure tags are loaded
-      const folderTags = await ensureFolderTags(node);
+      // use a functional cache update so we add tags on top of the latest state
+      // this avoids a race condition: even if multiple tags are added at once, they accumulate correctly
+      let newFolderTags: FolderTags;
+      
+      // use a functional update so we build on the latest cache state
+      setFolderTagsCache((prev) => {
+        // prefer the latest data from the cache
+        let currentTags: Tag[] = [];
+        if (prev[nodeId]) {
+          currentTags = prev[nodeId].tags;
+        } else {
+          // cache doesn't exist; return the current state and load from the filesystem later
+          return prev;
+        }
 
-      // if the tag already exists, don't add a duplicate
-      if (tagArrayIncludes(folderTags.tags, tagToAdd)) return;
+        // check whether the tag already exists
+        if (tagArrayIncludes(currentTags, tagToAdd)) {
+          // tag already exists; skip the update
+          return prev;
+        }
 
-      const newFolderTags: FolderTags = {
-        tags: [...folderTags.tags, tagToAdd].sort((a, b) => a.label.localeCompare(b.label)),
-      };
+        // add a new tag
+        const updatedTags = [...currentTags, tagToAdd].sort((a, b) => a.label.localeCompare(b.label));
+        newFolderTags = { tags: updatedTags };
+        return { ...prev, [nodeId]: newFolderTags };
+      });
 
-      setFolderTagsCache((prev) => ({ ...prev, [nodeId]: newFolderTags }));
+      // cache has no data; load from the filesystem
+      if (!newFolderTags) {
+        // reload from the filesystem (skip the cache) to get the latest data
+        let folderTags: FolderTags = { tags: [] };
+        if (node.handle) {
+          const { loadFolderTags } = await import('../services/fileSystem');
+          folderTags = await loadFolderTags(node.handle as FileSystemDirectoryHandle);
+        } else if (node.path && window.electron?.loadFolderTagsByPath) {
+          folderTags = await window.electron.loadFolderTagsByPath(node.path);
+        }
+        
+        // recheck the cache (it may have been updated during loading)
+        let shouldUseCache = false;
+        setFolderTagsCache((prev) => {
+          if (prev[nodeId]) {
+            // cache exists; use the latest data from the cache
+            const cachedTags = prev[nodeId].tags;
+            if (tagArrayIncludes(cachedTags, tagToAdd)) {
+              newFolderTags = prev[nodeId];
+              shouldUseCache = true;
+              return prev;
+            }
+            const updatedTags = [...cachedTags, tagToAdd].sort((a, b) => a.label.localeCompare(b.label));
+            newFolderTags = { tags: updatedTags };
+            return { ...prev, [nodeId]: newFolderTags };
+          }
+          // cache still empty; use the data loaded from the filesystem
+          if (tagArrayIncludes(folderTags.tags, tagToAdd)) {
+            newFolderTags = folderTags;
+            return { ...prev, [nodeId]: folderTags };
+          }
+          const updatedTags = [...folderTags.tags, tagToAdd].sort((a, b) => a.label.localeCompare(b.label));
+          newFolderTags = { tags: updatedTags };
+          return { ...prev, [nodeId]: newFolderTags };
+        });
+        
+        // if the cache was used, newFolderTags is already set; no need to set it again
+        if (shouldUseCache && newFolderTags) {
+          // tag already exists; return directly
+          return;
+        }
+      }
 
       if (node.handle) {
         await saveFolderTags(
@@ -580,7 +636,7 @@ export const useTagManagement = (
         await window.electron.saveFolderTagsByPath(node.path, newFolderTags);
       }
     },
-    [ensureFolderTags, updateGlobalTags, tagsData, nodeMap]
+    [ensureFolderTags, updateGlobalTags, tagsData, nodeMap, folderTagsCache]
   );
 
   /**
