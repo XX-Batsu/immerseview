@@ -1026,6 +1026,24 @@ export const useTagManagement = (
   }, []);
 
   /**
+   * Reload tag data.
+   */
+  const reloadTagsData = useCallback(async () => {
+    if (window.electron?.loadGlobalTagsData) {
+      try {
+        const data = await window.electron.loadGlobalTagsData();
+        if (data) {
+          setTagsData(data);
+          const representativeTags = getRepresentativeTags(data);
+          setKnownTags(representativeTags);
+        }
+      } catch (e) {
+        console.error('Failed to reload tags data', e);
+      }
+    }
+  }, []);
+
+  /**
    * Sync-update a tag across all folders (when idendifyTag changes).
    * @param oldIdendifyTag - previous primary display tag (string or Tag)
    * @param newIdendifyTag - new primary display tag (string or Tag)
@@ -1145,6 +1163,7 @@ export const useTagManagement = (
     openTagManager,
     closeTagManager,
     handleTagsUpdated,
+    reloadTagsData,
   };
 };
 

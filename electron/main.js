@@ -24,6 +24,23 @@ const getGlobalTagsFilePath = () => {
 
 let mainWindow;
 
+// single-instance locking mechanism
+const gotTheLock = app.requestSingleInstanceLock();
+
+if (!gotTheLock) {
+  // if another instance is already running, exit this one
+  app.quit();
+} else {
+  // when a second instance starts, focus the existing window
+  app.on('second-instance', () => {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.focus();
+      mainWindow.show();
+    }
+  });
+}
+
 const createMainWindow = async (bounds) => {
   const defaultBounds = { width: 1280, height: 720, x: undefined, y: undefined };
   const windowBounds = bounds || defaultBounds;
@@ -42,16 +59,62 @@ const createMainWindow = async (bounds) => {
     }
   });
 
-  if (isDevelopment) {
-    await mainWindow.loadURL(devServerUrl);
-    mainWindow.webContents.openDevTools({ mode: 'detach' });
-  } else {
-    await mainWindow.loadFile(path.join(__dirname, '../dist/index.html'));
-  }
+  // set a timeout fallback to guarantee the window is shown
+  let windowShown = false;
+  let timeoutId = null;
+  
+  const showWindow = () => {
+    if (!windowShown && mainWindow && !mainWindow.isDestroyed()) {
+      windowShown = true;
+      // clean up the timeout timer
+      if (timeoutId) {
+        clearTimeout(timeoutId);
+        timeoutId = null;
+      }
+      mainWindow.show();
+      // keep the window within the visible screen area
+      if (mainWindow.isVisible()) {
+        mainWindow.focus();
+      }
+    }
+  };
 
+  // timeout fallback: if the window hasn't been shown 5 seconds later, force it
+  timeoutId = setTimeout(() => {
+    if (!windowShown) {
+      console.warn('Window did not show within timeout, forcing show');
+      showWindow();
+    }
+  }, 5000);
+
+  // primary display mechanism: ready-to-show event
   mainWindow.once('ready-to-show', () => {
-    mainWindow?.show();
+    showWindow();
   });
+
+  // fallback show mechanism: when the page finishes loading
+  mainWindow.webContents.once('did-finish-load', () => {
+    // if ready-to-show doesn't fire, show the window after the page finishes loading
+    setTimeout(() => {
+      if (!windowShown) {
+        console.warn('ready-to-show event did not fire, showing window after did-finish-load');
+        showWindow();
+      }
+    }, 100);
+  });
+
+  try {
+    if (isDevelopment) {
+      await mainWindow.loadURL(devServerUrl);
+      mainWindow.webContents.openDevTools({ mode: 'detach' });
+    } else {
+      await mainWindow.loadFile(path.join(__dirname, '../dist/index.html'));
+    }
+  } catch (error) {
+    console.error('Failed to load window content:', error);
+    // show the window even if loading fails
+    showWindow();
+  }
 
   mainWindow.on('enter-full-screen', () => {
     mainWindow?.webContents.send('fullscreen-changed', true);

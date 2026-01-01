@@ -15,4 +15,9 @@ RUN apt-get update && apt-get install -y \
 WORKDIR /project
 
 # 啟用 corepack，方便用 pnpm / yarn
+# 設置環境變數讓 corepack 自動下載，無需詢問
+ENV COREPACK_ENABLE_AUTOMATIC_DOWNLOAD=1
+# 設置 pnpm 配置，避免權限問題
+ENV PNPM_HOME=/root/.local/share/pnpm
+ENV PATH="$PNPM_HOME:$PATH"
 RUN corepack enable

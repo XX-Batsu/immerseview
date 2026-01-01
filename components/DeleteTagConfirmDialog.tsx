@@ -11,16 +11,19 @@ interface DeleteTagConfirmDialogProps {
   tag: string;
   /** Close the dialog and return a result. */
   onResult: (result: "all" | "local" | "cancel") => void;
+  /** Simplified mode — confirm/cancel only, used by the tag-manager window. */
+  isSimpleMode?: boolean;
 }
 
 /**
  * Delete-tag confirmation dialog.
- * Offers "all" and "local" options.
+ * Offers "all" and "local" options, or simplified mode (confirm/cancel only).
  */
 export const DeleteTagConfirmDialog: React.FC<DeleteTagConfirmDialogProps> = ({
   isOpen,
   tag,
   onResult,
+  isSimpleMode = false,
 }) => {
   if (!isOpen) {
     return null;
@@ -68,17 +71,19 @@ export const DeleteTagConfirmDialog: React.FC<DeleteTagConfirmDialogProps> = ({
             <span className="font-semibold text-blue-400">"{tag}"</span> 嗎？
           </p>
 
-          <div className="bg-gray-800 border border-gray-700 rounded p-3 space-y-2">
-            <p className="text-sm text-gray-400">
-              <span className="font-semibold text-red-400">全部：</span>
-              將從
-              global、該目錄以及所有已匯入目錄中刪除此標籤，並清除任何可能額外存儲的標籤暫存、臨時記憶。
-            </p>
-            <p className="text-sm text-gray-400">
-              <span className="font-semibold text-green-400">本地：</span>
-              只從該目錄下刪除此標籤，不影響 global 和其他目錄。
-            </p>
-          </div>
+          {!isSimpleMode && (
+            <div className="bg-gray-800 border border-gray-700 rounded p-3 space-y-2">
+              <p className="text-sm text-gray-400">
+                <span className="font-semibold text-red-400">全部：</span>
+                將從
+                global、該目錄以及所有已匯入目錄中刪除此標籤，並清除任何可能額外存儲的標籤暫存、臨時記憶。
+              </p>
+              <p className="text-sm text-gray-400">
+                <span className="font-semibold text-green-400">本地：</span>
+                只從該目錄下刪除此標籤，不影響 global 和其他目錄。
+              </p>
+            </div>
+          )}
 
           <div className="flex gap-2 justify-end">
             <button
@@ -87,18 +92,29 @@ export const DeleteTagConfirmDialog: React.FC<DeleteTagConfirmDialogProps> = ({
             >
               取消
             </button>
-            <button
-              onClick={() => onResult("local")}
-              className="px-4 py-2 bg-green-600 hover:bg-green-500 text-white rounded transition-colors"
-            >
-              本地
-            </button>
-            <button
-              onClick={() => onResult("all")}
-              className="px-4 py-2 bg-red-600 hover:bg-red-500 text-white rounded transition-colors"
-            >
-              全部
-            </button>
+            {isSimpleMode ? (
+              <button
+                onClick={() => onResult("all")}
+                className="px-4 py-2 bg-red-600 hover:bg-red-500 text-white rounded transition-colors"
+              >
+                確認
+              </button>
+            ) : (
+              <>
+                <button
+                  onClick={() => onResult("local")}
+                  className="px-4 py-2 bg-green-600 hover:bg-green-500 text-white rounded transition-colors"
+                >
+                  本地
+                </button>
+                <button
+                  onClick={() => onResult("all")}
+                  className="px-4 py-2 bg-red-600 hover:bg-red-500 text-white rounded transition-colors"
+                >
+                  全部
+                </button>
+              </>
+            )}
           </div>
         </div>
       </div>

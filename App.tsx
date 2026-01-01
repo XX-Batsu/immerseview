@@ -207,6 +207,7 @@ export default function App() {
     openTagManager, // open the tag manager
     closeTagManager, // close the tag manager
     handleTagsUpdated, // handle tag updates
+    reloadTagsData, // reload tag data
     addTagToFolder, // add a tag to the folder
     removeTagFromFolder, // remove the tag from the folder
     removeTagFromFolderDirect, // remove the tag directly from the folder (no confirmation dialog)
@@ -900,6 +901,8 @@ export default function App() {
         onRemoveTagFromFolder={removeTagFromFolder}
         onEditTagInFolder={editTagInFolder}
         onBatchAddTag={batchAddTag}
+        onUpdateGlobalTags={updateGlobalTags}
+        onReloadTagsData={reloadTagsData}
         isRestoringState={isRestoringState}
         isImporting={isImporting}
       />
@@ -916,6 +919,7 @@ export default function App() {
           isOpen={deleteTagConfirm.isOpen}
           tag={deleteTagConfirm.tag}
           onResult={handleDeleteTagConfirmResult}
+          isSimpleMode={!deleteTagConfirm.nodeId}
         />
       )}
     </>

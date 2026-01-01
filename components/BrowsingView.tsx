@@ -17,6 +17,7 @@ import { TreeNode } from "./TreeNode";
 import { ContextMenu, MenuItem } from "./ContextMenu";
 import { TagEditDialog } from "./TagEditDialog";
 import { DeleteFolderDialog } from "./DeleteFolderDialog";
+import { ExtractTagsDialog } from "./ExtractTagsDialog";
 import {
   Play,
   CheckSquare,
@@ -26,7 +27,7 @@ import {
   File as FileIcon,
   X,
   ChevronUp,
-  Tag,
+  Tag as TagIcon,
   Search,
 } from "lucide-react";
 import {
@@ -116,7 +117,11 @@ interface BrowsingViewProps {
   /** Ensure tags are loaded. */
   ensureFolderTags: (node: FileNode) => Promise<FolderTags>;
   /** Add a tag to the path. */
-  onAddTagToFolder: (nodeId: string, tag: string) => Promise<void>;
+  onAddTagToFolder: (nodeId: string, tag: string | Tag) => Promise<void>;
+  /** Update global tags. */
+  onUpdateGlobalTags?: (tag: Tag) => Promise<void>;
+  /** Reload tag data. */
+  onReloadTagsData?: () => Promise<void>;
   /** Remove a tag from a path (returns whether it was also removed from global). */
   onRemoveTagFromFolder: (nodeId: string, tag: string) => Promise<boolean>;
   /** Edit a tag on the path. */
@@ -147,6 +152,8 @@ export const BrowsingView: React.FC<BrowsingViewProps> = ({
   previewNode,
   previewSrc,
   currentTags,
+  onUpdateGlobalTags,
+  onReloadTagsData,
   tagFilter,
   setTagFilter,
   slideshow,
@@ -220,6 +227,13 @@ export const BrowsingView: React.FC<BrowsingViewProps> = ({
   const [showSuggestions, setShowSuggestions] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const suggestionsRef = useRef<HTMLDivElement>(null);
+
+  // tag-extraction popup state
+  const [extractTagsDialog, setExtractTagsDialog] = useState<{
+    isOpen: boolean;
+    folderName: string;
+    nodeId: string;
+  } | null>(null);
 
   // responsive button-label display: show text depending on sidebar width
   const [showButtonText, setShowButtonText] = useState(true);
@@ -718,6 +732,25 @@ export const BrowsingView: React.FC<BrowsingViewProps> = ({
         separator: true,
       });
 
+      // add the "Extract tags" option
+      items.push({
+        label: "抽取標籤",
+        onClick: () => {
+          setContextMenu(null);
+          setTimeout(() => {
+            setExtractTagsDialog({
+              isOpen: true,
+              folderName: node.name,
+              nodeId: node.id,
+            });
+          }, 50);
+        },
+      });
+
+      items.push({
+        separator: true,
+      });
+
       items.push({
         label: "刪除",
         onClick: () => {
@@ -831,7 +864,7 @@ export const BrowsingView: React.FC<BrowsingViewProps> = ({
               <div
                 ref={suggestionsRef}
                 className="absolute z-50 w-full mt-1 bg-gray-800 border border-gray-700 rounded shadow-lg max-h-60 overflow-y-auto"
-                onMouseDown={(e: React.MouseEvent<HTMLButtonElement>) =>
+                onMouseDown={(e: React.MouseEvent<HTMLDivElement>) =>
                   e.stopPropagation()
                 }
               >
@@ -979,7 +1012,7 @@ export const BrowsingView: React.FC<BrowsingViewProps> = ({
                   className="flex-1 py-2 bg-gray-800 hover:bg-gray-700 text-white rounded flex items-center justify-center gap-1.5 transition-colors border border-gray-700 text-xs whitespace-nowrap min-w-0"
                   title="標籤總管理"
                 >
-                  <Tag size={14} className="flex-shrink-0" />
+                  <TagIcon size={14} className="flex-shrink-0" />
                   {showButtonText && <span>標籤管理</span>}
                 </button>
               </div>
@@ -1226,6 +1259,22 @@ export const BrowsingView: React.FC<BrowsingViewProps> = ({
             );
             setDeleteFolderDialog(null);
           }}
+        />
+      )}
+
+      {}
+      {extractTagsDialog && (
+        <ExtractTagsDialog
+          isOpen={extractTagsDialog.isOpen}
+          folderName={extractTagsDialog.folderName}
+          nodeId={extractTagsDialog.nodeId}
+          tagsData={tagsData || null}
+          onClose={() => setExtractTagsDialog(null)}
+          onAddTagToFolder={async (nodeId: string, tag: Tag) => {
+            await onAddTagToFolder(nodeId, tag);
+          }}
+          onUpdateGlobalTags={onUpdateGlobalTags || (async () => {})}
+          onTagsDataUpdated={onReloadTagsData}
         />
       )}
     </div>

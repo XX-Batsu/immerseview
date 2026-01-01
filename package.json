@@ -25,9 +25,21 @@
     "package:win:portable": "npm run generate-icon && cross-env NODE_ENV=production npm run build && node build/package-win.cjs"
   },
   "dependencies": {
+    "franc": "^6.2.0",
+    "fuse": "^0.12.1",
+    "jieba-js": "^1.0.2",
+    "keyword-extractor": "^0.0.28",
+    "kuromoji": "^0.1.2",
+    "kuromoji.js": "^0.1.6",
+    "languagedetect": "^2.0.0",
     "lucide-react": "^0.555.0",
+    "mecab-async": "^0.1.2",
+    "moji": "^0.5.1",
+    "nodejieba": "^3.5.2",
     "react": "^19.2.0",
-    "react-dom": "^19.2.0"
+    "react-dom": "^19.2.0",
+    "tiny-segmenter": "^0.2.0",
+    "wanakana": "^5.3.1"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.1.17",

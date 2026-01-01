@@ -139,11 +139,151 @@ export const useSlideshow = (
         }
       }
     } else {
-      // random-folder mode: playlistGenerator has already shuffled the folder order
-      // use the first image of the first folder directly (index 0)
-      startIndex = 0;
-      reorderedPlaylist = playlist;
-      reorderedBoundaries = folderBoundaries;
+      // random-folder mode: check whether a highlighted folder or file should take priority
+      const clickedNode = clickedNodeId
+        ? nodeMap.current.get(clickedNodeId)
+        : null;
+      
+      // check whether there is a highlighted folder
+      const highlightedFolder = clickedNode && clickedNode.kind === 'directory'
+        ? clickedNode
+        : null;
+      
+      // check whether there is a highlighted file (could be clickedNode or previewNode)
+      let highlightedFile: FileNode | null = null;
+      if (clickedNode && clickedNode.kind === 'file') {
+        highlightedFile = clickedNode;
+      } else if (previewNode && previewNode.kind === 'file') {
+        highlightedFile = previewNode;
+      }
+      
+      // if a highlighted file exists, check its parent folder
+      const highlightedFileFolder = highlightedFile?.parentId
+        ? nodeMap.current.get(highlightedFile.parentId)
+        : null;
+      
+      // decide which folder takes priority (order: highlighted folder > parent of highlighted file)
+      const priorityFolder = highlightedFolder || 
+        (highlightedFileFolder && highlightedFileFolder.kind === 'directory' 
+          ? highlightedFileFolder 
+          : null);
+      
+      // case A: a highlighted folder exists
+      if (highlightedFolder && config.selectedFolderIds.has(highlightedFolder.id)) {
+        // find every file in this folder within the playlist
+        const folderFiles: FileNode[] = [];
+        
+        // find this folder's position in the list
+        for (let i = 0; i < playlist.length; i++) {
+          if (playlist[i].parentId === highlightedFolder.id) {
+            folderFiles.push(playlist[i]);
+          }
+        }
+        
+        if (folderFiles.length > 0) {
+          // check whether a highlighted file is in this folder
+          let highlightedFileInFolder: FileNode | null = null;
+          let highlightedFileIndexInFolder = -1;
+          
+          if (highlightedFile && highlightedFile.parentId === highlightedFolder.id) {
+            highlightedFileIndexInFolder = folderFiles.findIndex(
+              (f) => f.id === highlightedFile!.id
+            );
+            if (highlightedFileIndexInFolder !== -1) {
+              highlightedFileInFolder = highlightedFile;
+            }
+          }
+          
+          // handle the highlighted file: if it exists and is not already first, remove the preceding files
+          let finalFolderFiles: FileNode[] = folderFiles;
+          if (highlightedFileInFolder && highlightedFileIndexInFolder > 0) {
+            // keep only the highlighted file and the files after it
+            finalFolderFiles = folderFiles.slice(highlightedFileIndexInFolder);
+            // move the highlighted file to the first position (if it isn't already)
+            if (finalFolderFiles[0].id !== highlightedFileInFolder.id) {
+              const fileIdx = finalFolderFiles.findIndex(
+                (f) => f.id === highlightedFileInFolder!.id
+              );
+              if (fileIdx > 0) {
+                const [file] = finalFolderFiles.splice(fileIdx, 1);
+                finalFolderFiles.unshift(file);
+              }
+            }
+          } else if (highlightedFileInFolder && highlightedFileIndexInFolder === 0) {
+            // the highlighted file is already first; no adjustment needed
+            finalFolderFiles = folderFiles;
+          }
+          
+          // reorder the list: the folder's files first, then the rest
+          const otherFiles = playlist.filter(
+            (f) => f.parentId !== highlightedFolder.id
+          );
+          reorderedPlaylist = [...finalFolderFiles, ...otherFiles];
+          
+          // recompute folder boundaries
+          reorderedBoundaries = [0];
+          let currentFolderId: string | undefined = undefined;
+          
+          for (let i = 0; i < reorderedPlaylist.length; i++) {
+            const file = reorderedPlaylist[i];
+            if (file.parentId !== currentFolderId) {
+              if (currentFolderId !== undefined) {
+                reorderedBoundaries.push(i);
+              }
+              currentFolderId = file.parentId;
+            }
+          }
+          
+          // start playback from the first file (index 0)
+          startIndex = 0;
+        } else {
+          // this folder has no files in the list; fall back to the default logic
+          startIndex = 0;
+          reorderedPlaylist = playlist;
+          reorderedBoundaries = folderBoundaries;
+        }
+      }
+      // case B: no highlighted folder, but a highlighted file exists
+      else if (highlightedFile && !highlightedFolder) {
+        // check whether the highlighted file is in the playlist
+        const highlightedIndex = playlist.findIndex(
+          (n) => n.id === highlightedFile!.id
+        );
+        
+        if (highlightedIndex !== -1) {
+          // the highlighted file is in the list; move it to the first position
+          const before = playlist.slice(0, highlightedIndex);
+          const fromCurrent = playlist.slice(highlightedIndex);
+          reorderedPlaylist = [...fromCurrent, ...before];
+          
+          // recompute folder boundaries
+          reorderedBoundaries = [0];
+          let currentFolderId: string | undefined = undefined;
+          
+          for (let i = 0; i < reorderedPlaylist.length; i++) {
+            const file = reorderedPlaylist[i];
+            if (file.parentId !== currentFolderId) {
+              if (currentFolderId !== undefined) {
+                reorderedBoundaries.push(i);
+              }
+              currentFolderId = file.parentId;
+            }
+          }
+          
+          // start playback from the highlighted file (index 0)
+          startIndex = 0;
+        } else {
+          // the highlighted file is not in the list; fall back to the default logic
+          startIndex = 0;
+          reorderedPlaylist = playlist;
+          reorderedBoundaries = folderBoundaries;
+        }
+      } else {
+        // no highlighted folder or file; fall back to the default logic
+        startIndex = 0;
+        reorderedPlaylist = playlist;
+        reorderedBoundaries = folderBoundaries;
+      }
     }
 
     // find the folder containing the current index

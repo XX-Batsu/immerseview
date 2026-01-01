@@ -14,7 +14,7 @@
 
   "forwardPorts": [5173],
 
-  "postCreateCommand": "cd /workspaces/${localWorkspaceFolderBasename} && corepack enable && (pnpm install || yarn install || npm install)",
+  "postCreateCommand": "bash .devcontainer/post-create.sh",
 
   "customizations": {
     "vscode": {

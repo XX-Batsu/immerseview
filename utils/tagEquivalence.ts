@@ -1,6 +1,82 @@
 import { Tag, TagEquivalenceGroup, GlobalTagsData } from '../types';
 
 /**
+ * Conflict-detection result.
+ */
+export interface TagConflict {
+  /** Tags about to be applied. */
+  pendingTag: Tag;
+  /** Conflicting existing tag. */
+  existingTag: Tag;
+  /** List of conflicting attributes. */
+  conflictingFields: string[];
+}
+
+/**
+ * Check whether a tag conflicts with global tags.
+ * Compares label, hira, kata, romaji, and the same fields on every equivalent tag.
+ * @param tag - tag to check
+ * @param tagsData - global tag data
+ * @returns conflict info, or null if there is no conflict
+ */
+export function checkTagConflict(
+  tag: Tag,
+  tagsData: GlobalTagsData | null
+): TagConflict | null {
+  if (!tagsData || !tagsData.equivalenceGroups) {
+    return null;
+  }
+
+  // collect every non-empty field value to check
+  const tagFields = new Set<string>();
+  if (tag.label) tagFields.add(tag.label.toLowerCase().trim());
+  if (tag.hira) tagFields.add(tag.hira.toLowerCase().trim());
+  if (tag.kata) tagFields.add(tag.kata.toLowerCase().trim());
+  if (tag.romaji) tagFields.add(tag.romaji.toLowerCase().trim());
+
+  if (tagFields.size === 0) {
+    return null;
+  }
+
+  // iterate every equivalent-tag group
+  for (const group of tagsData.equivalenceGroups) {
+    // check every tag in the equivalence group
+    for (const existingTag of group.tagGroup) {
+      const conflictingFields: string[] = [];
+
+      // check each field
+      if (tag.label && existingTag.label && 
+          tag.label.toLowerCase().trim() === existingTag.label.toLowerCase().trim()) {
+        conflictingFields.push('label');
+      }
+      if (tag.hira && existingTag.hira && 
+          tag.hira.toLowerCase().trim() === existingTag.hira.toLowerCase().trim()) {
+        conflictingFields.push('hira');
+      }
+      if (tag.kata && existingTag.kata && 
+          tag.kata.toLowerCase().trim() === existingTag.kata.toLowerCase().trim()) {
+        conflictingFields.push('kata');
+      }
+      if (tag.romaji && existingTag.romaji && 
+          tag.romaji.toLowerCase().trim() === existingTag.romaji.toLowerCase().trim()) {
+        conflictingFields.push('romaji');
+      }
+
+      // if there's a conflict, return the conflict info
+      if (conflictingFields.length > 0) {
+        return {
+          pendingTag: tag,
+          existingTag: group.idendifyTag, // return the canonical tag
+          conflictingFields,
+        };
+      }
+    }
+  }
+
+  return null;
+}
+
+/**
  * Helper: convert a string into a Tag.
  * @param label - tag label
  * @returns Tag object
@@ -111,7 +187,6 @@ export function findMatchingRepresentatives(
   query: string,
   groups: TagEquivalenceGroup[]
 ): Tag[] {
-  const queryLower = query.toLowerCase();
   const matchedRepresentatives = new Map<string, Tag>();
 
   for (const group of groups) {

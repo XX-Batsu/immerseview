@@ -116,6 +116,26 @@ export interface PathFileNode {
 
 export const SUPPORTED_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'avif', 'ico', 'svg']);
 
+// Polyglot Keyword Extractor types
+export interface KeywordData {
+  original: string;
+  romanized?: string; // For JP/KR
+  language: 'JA' | 'KO' | 'ZH' | 'EN' | 'OTHER' | 'MIXED';
+  confidence: number;
+}
+
+export interface ExtractionResult {
+  keywords: KeywordData[];
+  summary?: string;
+}
+
+export enum ProcessStatus {
+  IDLE = 'idle',
+  PROCESSING = 'processing',
+  SUCCESS = 'success',
+  ERROR = 'error',
+}
+
 declare global {
   interface Window {
     electron?: ElectronBridge;
