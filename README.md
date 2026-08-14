@@ -2,6 +2,7 @@
 
 > A desktop app for hierarchical image browsing and fullscreen slideshows, with per-folder tagging and polyglot keyword extraction built in.
 
+[![Live Demo](https://img.shields.io/badge/Live_Demo-GitHub_Pages-2ea44f?logo=github&logoColor=white)](https://xx-batsu.github.io/immerseview/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![React 19](https://img.shields.io/badge/React-19-61dafb?logo=react&logoColor=white)](https://react.dev/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178c6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
@@ -10,6 +11,28 @@
 [![Platform](https://img.shields.io/badge/Platform-Windows-0078d4?logo=windows&logoColor=white)](#building)
 
 Built with React 19 + TypeScript + Electron and designed for large, deeply nested image collections. Distributed primarily as a Windows portable executable; the renderer runs anywhere Vite does.
+
+## Live Demo
+
+**→ [xx-batsu.github.io/immerseview](https://xx-batsu.github.io/immerseview/)**
+
+The renderer is deployed to GitHub Pages. It opens folders straight from your own machine through the [File System Access API](https://developer.mozilla.org/en-US/docs/Web/API/File_System_Access_API) — no upload, no server, no telemetry; your images never leave the browser.
+
+**Requires a Chromium-based browser** (Chrome, Edge, Arc, Opera). Firefox and Safari do not implement directory picking, so the import button will not work there.
+
+What the demo covers, and what it doesn't:
+
+| | Browser demo | Desktop app |
+|---|---|---|
+| Recursive browsing, slideshows, zoom | ✅ | ✅ |
+| Per-folder tags in `.immerse_tags.json` | ✅ | ✅ |
+| Known-tag list | `localStorage` | global tags file |
+| Multi-folder import in one dialog | one at a time | ✅ |
+| Folder deletion / move to trash | ❌ | ✅ |
+| Tag equivalence groups | ❌ | ✅ |
+| Session and window-bounds restore | ❌ | ✅ |
+
+For the full feature set, build the Windows executable — see [Quick Start](#quick-start).
 
 ## Features
 
